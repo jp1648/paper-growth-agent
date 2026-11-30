@@ -21,10 +21,17 @@ def export_refresh_bundle(root, reference, store, delta):
         validate_parent_state,
     )
 
-    core = _export_parent_bundle(root, reference, store, allow_continuation=True, allow_completed=True)
+    canceled = store.get(reference["run_key"], "research_workflow_terminal") == {
+        "reference": reference,
+        "status": "canceled",
+    }
+    core = _export_parent_bundle(
+        root, reference, store, allow_continuation=True, allow_completed=not canceled
+    )
     descriptor = core["manifest"]["context"].get("continuation", {})
     _require(
-        descriptor.get("mode") == "reviewed_synthesis", "Refresh requires completed synthesis provenance"
+        descriptor.get("mode") == ("current_refresh" if canceled else "reviewed_synthesis"),
+        "Refresh requires completed synthesis or canceled refresh provenance",
     )
     ancestor = json.loads(_read(run_directory(root, reference["run_key"]) / "continuation.json"))
     validate_parent_state(store, root, ancestor)
@@ -32,6 +39,13 @@ def export_refresh_bundle(root, reference, store, delta):
         descriptor["bundle_sha256"] == fingerprint(ancestor) and descriptor["parent"] == ancestor["parent"],
         "Refresh ancestor differs",
     )
+    if canceled:
+        _require(
+            ancestor.get("schema") == SCHEMA and "repeat_of" not in ancestor,
+            "Only one canceled refresh repeat is supported",
+        )
+        _require(reference["run_key"] != ancestor["parent"]["run_key"], "Repeated ancestor identity")
+        core["repeat_of"] = copy.deepcopy(ancestor["parent"])
     authorization, claim = _verify_ancestor_claim(store, reference, core, ancestor)
     core.update(
         schema=SCHEMA,
@@ -44,6 +58,33 @@ def export_refresh_bundle(root, reference, store, delta):
         k: fingerprint(v) for k, v in core.items() if k not in {"schema", "parent", "artifact_sha256"}
     }
     return core
+
+
+def historical_inputs(bundle):
+    """Select authenticated completed evidence; never promote canceled partial reports."""
+    from .research_continuation import _require
+
+    if "repeat_of" not in bundle:
+        _require("completion" in bundle, "Completed historical source required")
+        return bundle
+    ancestor = bundle["ancestor_bundle"]
+    _require(
+        bundle["terminal"] == {"reference": bundle["parent"], "status": "canceled"}
+        and "completion" not in bundle
+        and ancestor.get("schema") == SCHEMA
+        and "repeat_of" not in ancestor
+        and bundle["repeat_of"] == ancestor["parent"]
+        and bundle["parent"]["run_key"] != ancestor["parent"]["run_key"]
+        and bundle["manifest"]["context"].get("continuation")
+        == {
+            "mode": "current_refresh",
+            "parent": ancestor["parent"],
+            "bundle_sha256": fingerprint(ancestor),
+        },
+        "Invalid canceled refresh repeat lineage",
+    )
+    _require("completion" in ancestor, "Completed historical source required")
+    return ancestor
 
 
 def validate_refresh_bundle(
@@ -91,7 +132,8 @@ def validate_refresh_bundle(
         "Exact evidence delta required",
     )
     start, end = dt(delta["since"]), dt(delta["as_of"])
-    cutoff = dt(bundle["completion"]["result"]["evidence"]["fetched_at"])
+    historical = historical_inputs(bundle)
+    cutoff = dt(historical["completion"]["result"]["evidence"]["fetched_at"])
     _require(
         start <= cutoff <= end <= dt(context["current_timestamp"]) <= current
         and timedelta(0) <= current - end < timedelta(hours=cfg.research_cache_hours),
@@ -107,7 +149,7 @@ def validate_refresh_bundle(
         all(isinstance(i, str) and i for i in ids) and len(set(ids)) == len(ids),
         "Duplicate/invalid delta source",
     )
-    old_sources = bundle["snapshot"]["desk"]["sources"]
+    old_sources = historical["snapshot"]["desk"]["sources"]
     for source in sources:
         _require(
             source.get("symbol") == symbol
@@ -215,7 +257,8 @@ def import_refresh(desk, bundle):
         "Fresh desk/budget required",
     )
     saved = desk.checkpoint()
-    old, delta = bundle["snapshot"]["desk"], bundle["evidence_delta"]
+    historical = historical_inputs(bundle)
+    old, delta = historical["snapshot"]["desk"], bundle["evidence_delta"]
     try:
         for field in ("sources", "companies", "documents", "texts", "unavailable_documents"):
             setattr(desk, field, copy.deepcopy(old[field]))
@@ -223,7 +266,7 @@ def import_refresh(desk, bundle):
         desk.restore_arithmetic(
             [
                 {"event": k, "result": copy.deepcopy(v)}
-                for k, v in bundle["snapshot"]["budget"]["events"]
+                for k, v in historical["snapshot"]["budget"]["events"]
                 if k in {"cash_flow_sum", "decimal_product"}
             ]
         )
@@ -240,11 +283,22 @@ def import_refresh(desk, bundle):
                 "accounted_usd": bundle["spend"]["body"]["usd"],
                 "reused_roles": [],
                 "historical_calculation_ids": sorted(old["calculations"]),
+                **(
+                    {
+                        "historical_input_reference": copy.deepcopy(historical["parent"]),
+                        "historical_input_bundle_sha256": fingerprint(historical),
+                        "canceled_partial_reports_reused": False,
+                    }
+                    if "repeat_of" in bundle
+                    else {}
+                ),
                 "status": "historical_inputs_only_fresh_reports_required",
                 "historical_reports": copy.deepcopy(old["reports"]),
                 "historical_report_times": copy.deepcopy(old["report_times"]),
-                "previous_decision": copy.deepcopy(bundle["completion"]["result"]["decision"]),
-                "analytical_addendum": copy.deepcopy(bundle["ancestor_bundle"].get("analytical_addendum")),
+                "previous_decision": copy.deepcopy(historical["completion"]["result"]["decision"]),
+                "analytical_addendum": copy.deepcopy(
+                    historical["ancestor_bundle"].get("analytical_addendum")
+                ),
                 "delta": copy.deepcopy(delta),
                 "instruction": "Review every current delta and its coverage limits. Historical facts/calculations are not current reports. Reuse exact verified arithmetic only where inputs remain supported; new material evidence must change affected inputs and dependent judgments. Issue all four fresh specialist reports and fresh lead; do not copy timestamps or clear flags to pass. Explicitly resolve prior interpretation gaps with citations, preserve genuine uncertainty. No order or publication authority.",
             }

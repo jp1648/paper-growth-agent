@@ -520,6 +520,17 @@ existing independent acceptance procedure, and execution retains its existing
 conservative news/filing, cash, risk and reconciliation gates. This path never
 publishes a thesis, clears a pause, or submits an order by itself.
 
+One explicitly authorized repeat may instead name an authoritatively canceled,
+known-settled refresh as its immediate parent. The canceled run's immutable
+receipt, journal and consumed original-parent claim remain verified; its cost
+is included once in cumulative authority. The new identity consumes a new claim
+on that canceled parent, never overwriting the historical parent's claim. Only
+the authenticated completed historical inputs are imported; failed partial
+reports and budget counters are retained as audit history, not reused. A new
+evidence delta and all five fresh stages are required. Further refresh chains,
+unknown/pending costs, fabricated completion and competing child claims fail
+closed. This capability does not itself authorize a retry or additional spending.
+
 Capture and any separately authorized paid run should occur close enough to the
 intended paper session to satisfy the ordinary 12-hour research window. An
 opening-day packet also needs fresh funding evidence and an unexpired allocation;
