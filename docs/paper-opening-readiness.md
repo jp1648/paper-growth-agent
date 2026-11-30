@@ -172,3 +172,15 @@ inventory/claims remain in the original account and must enter the actual
 November30 closing baseline; no automatic liquidation/reset is allowed.
 
 Private preserved proposal: `state/supervised-monday-opening-20261130/`.
+
+## November 29 checkpoint outcome — Monday dispatch stopped
+
+The one current-refresh attempt was canceled after worker memory exhaustion involving
+an unsafe whole-ledger monitoring subprocess. One provider exchange was saved;
+accounting settled $0.212275 estimated usage with no unknown charge, and ordinary
+configuration was restored. No accepted
+current thesis or paper order resulted. The bounded opening automation was deleted,
+so the conditional Monday 10:00 cycle is not scheduled to proceed. The host-only
+bounded monitor repair has offline tests and independent review; no paid retry is
+implied. See the latest [live-readiness entry](live-readiness.md) for final accounting
+and runtime evidence. The formal December 1 study remains separate and unactivated.

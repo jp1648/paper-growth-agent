@@ -6694,3 +6694,56 @@ preopening work and do not count toward formal scheduled outcomes. Preserve the
 November 30 close baseline, original experiment, positions, audit history and pause;
 any actual Monday fills/claims must be reconciled into that baseline. No paid call,
 funding installation, order or unpause occurred while preparing this proposal.
+
+
+### November 29 opening checkpoint — canceled after monitoring-related memory pressure
+
+The corrected checkpoint ran at November 30 04:00 UTC (November 29 23:00 NY).
+Fresh authenticated provider evidence showed $100 in the grant expiring December 10;
+the older grant was inactive. Exact ledger and deployment checks found 82 settled
+spending rows, no active research and the original pause. The independently reviewed
+first $20 tranche of the approved $40 plan was installed, preserving the $15 buffer,
+$2.033825 conservative usage holdback, $0.01 rounding cushion and original history.
+A rollback-only funding preflight first rejected nine historical pending acceptance
+records; a reviewed correction requires their exact canceled workflow references
+instead of altering those historical records.
+
+Fresh evidence and the immutable accepted historical calculations passed offline
+validation. The largest tested request was306,461 bytes within the reviewed320,000-byte / 128-tool / 1,200-second envelope; ordinary $20/day and $20/run limits remained intact.
+One research-only attempt, `held-aapl-current-refresh-20261130-1`, was admitted at
+04:15 UTC under manifest `3728af82f82ad96ebc9b9345642def8dcfb0c13f41ef19aaf354902fb1ba024e`.
+
+At 04:16:06 UTC the worker exited 137 after its 1 GiB cgroup exhausted memory. Kernel
+records show the worker at approximately 678 MiB RSS and a concurrent diagnostic
+Python process at approximately 410 MiB. The monitoring helper eagerly deserialized
+the entire ledger inside the worker container; our monitoring contributed to the
+failure. Research acquisition alone exceeding 1 GiB is not established. Preserve the
+original helper and kernel evidence; do not diagnose this as a model/context failure.
+
+The exact workflow was canceled, with zero pending activities confirmed. Acquisition
+and historical import had completed after restart, and one business-model exchange
+was saved before cancellation. No complete investment decision or current-thesis
+publication resulted. After its original expiry, independently reviewed accounting
+settled $0.212275 in known local estimated usage at 04:37:39 UTC, with no unknown
+charge. This is not a provider bill; the original reservation and cancellation
+history remain. No paper order, liquidation, study activation or additional attempt occurred.
+The opening automation was deleted; Monday's cycle will not dispatch on this failure.
+
+A replacement monitor uses bounded host-side SQL scalar projections and standard
+Python only, outside the worker cgroup. Two regressions cover large unrelated/malformed
+records, read-only behavior and explicit non-certification of accounting. A read-only
+production-host check passed at 04:28 UTC with 19,764 KiB peak RSS, outside the worker
+cgroup; one complete operation and no pending operation were reported. The original
+private packet's 20 tests, 26 refresh regressions and 15 independent closure/wrapper tests
+passed. These checks do not validate a second real research attempt. No retry occurred.
+Private records: `state/current-refresh-acceptance-20261130/`,
+`state/current-refresh-close-20261130/` and `state/monday-funding-20261130/`.
+
+Post-closure restoration verified both containers on the same immutable image and
+ordinary 240,000-byte / 64-tool / 600-second limits, with $20/day and $20/run unchanged.
+All 82 previous spending rows, source files, original experiment and pause match
+the pre-attempt baseline; the sole new row is the settled $0.212275 charge. Fresh
+Alpaca paper GETs at 04:39:15 UTC confirm $99,655.93 cash, one AAPL share and zero
+open orders. The automation deletion was confirmed by the app and absence of its
+configuration file. Investment acceptance and a subsequent paper cycle remain
+unvalidated; this failed attempt supplies no retry or ongoing trading authority.

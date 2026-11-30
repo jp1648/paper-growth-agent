@@ -17,6 +17,23 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+November 29 supervised opening attempt: **canceled; paper trading remains paused**.
+`held-aapl-current-refresh-20261130-1` started once inside the approved window.
+The worker hit its 1 GiB memory limit while a monitoring subprocess loaded the
+whole ledger in the same container. Kernel evidence shows both processes
+contributed; the research worker alone exceeding its limit is not established.
+Cancellation is confirmed with no pending activities. One provider exchange was
+saved; expired-run accounting settled $0.212275 in estimated usage, with no unknown
+charge. This is not a provider bill.
+No complete research, current-thesis publication or paper order resulted. The
+Monday opening checkpoint was deleted, and no Monday cycle is authorized to
+proceed on this failed result. A host-only bounded SQL monitor is independently
+reviewed and regression-tested. Ordinary limits and both services are restored;
+all 82 prior spending records and the original pause are unchanged. Fresh broker
+evidence confirms $99,655.93 cash, one AAPL share and no open orders. See the latest
+live-readiness entry.
+
+
 November 27 paper-opening audit: **paused; activation checks remain incomplete**.
 Fresh broker checks confirm the original one AAPL share, $99,655.93 cash and no
 open orders. Runtime/reconciliation are healthy, but the active held-position
