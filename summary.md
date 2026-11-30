@@ -17,9 +17,10 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
-The user has approved one replacement attempt capped at $17.80 within the existing
-$40 plan. Preparation is underway; no replacement has been admitted yet. Both
-canceled attempts and costs remain intact, and paper trading stays paused.
+The approved $17.80 replacement was not admitted before the November 30 21:00 UTC
+window expired. The reviewed fix is deployed as `9c8ef07`; 2,015 offline tests and
+both CI pipelines passed. No new funding, research or paper cycle was started.
+Trading remains paused; ordinary configuration restoration is verified.
 
 November 30 supervised repeat: **canceled after a business activity timeout; paper
 trading remains paused**. Exact cancellation and zero pending activities are

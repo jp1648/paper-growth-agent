@@ -6875,3 +6875,16 @@ The replacement preserves both canceled ancestors and their claims, imports only
 the completed historical evidence, and rejects a third canceled-refresh extension.
 Fresh funding and exact deployed-source checks are required before admission.
 Trading remains paused; this authorization is not evidence of completed research.
+
+## November 30 replacement: deployed, window missed
+
+Release `9c8ef07` (image digest `07739a0939e5e65fef6077e173ecafd75e851bf45e526a3bdd2823fb7ca7ad5a`)
+passed 2,015 offline tests, both CI pipelines, independent review and guarded
+production deployment verification. The replacement research configuration was
+installed, but the fresh post-configuration host capture was at 21:07:06 UTC,
+after the approved 21:00 UTC expiry and market close. No replacement funding was
+installed, no replacement investigation admitted, and no paper cycle submitted.
+The expired authority must not be reused. Ordinary restoration completed via the reviewed abort-research lifecycle: both
+services run the new image with original config hash `fada4d29…`, unchanged pause
+and 2 GiB worker memory. The lifecycle exited successfully.
+Current investment acceptance and supervised paper-cycle acceptance remain open.
