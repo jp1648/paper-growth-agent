@@ -6747,3 +6747,78 @@ Alpaca paper GETs at 04:39:15 UTC confirm $99,655.93 cash, one AAPL share and ze
 open orders. The automation deletion was confirmed by the app and absence of its
 configuration file. Investment acceptance and a subsequent paper cycle remain
 unvalidated; this failed attempt supplies no retry or ongoing trading authority.
+
+
+### November 30 supervised repeat — canceled after activity timeout
+
+The renewed bounded opening scope preserved the $40 total: the prior canceled
+attempt's $0.212275 estimate, one repeat capped at $19.787725, and a separate
+conditional paper cycle capped at $20. Fresh authenticated grant evidence showed
+$100 active credit expiring December 10. This observation is not a provider bill.
+The reviewed one-repeat lineage implementation was deployed as `65160b0`;
+1,981 offline tests and both CI checks passed before admission.
+
+`held-aapl-current-refresh-repeat-20261130-1` was admitted once at 16:39:22 UTC,
+with a 1,200-second reservation and manifest
+`39ad3efbf9084b83d3ec00d343e78b9481f9e0f45341e8acdb5ed367297584dc`.
+Fresh SEC primary documents increased the measured prompt to 327,821 bytes; the
+scoped allowance was 340,000 bytes, 128 tools, 60 model calls and 5,000 output tokens.
+The research worker initially had 2 GiB, briefly increased to 2.5 GiB under
+observed memory pressure; no OOM was observed. Acquisition and historical import
+completed, but business analysis exceeded its 15-minute activity deadline. The
+existing three-attempt Temporal policy started a second activity attempt inside
+the same run. The run was canceled rather than allowing further automatic work.
+
+Exact execution `01a22d52-b459-733b-bb74-62b375b3b9ad` is confirmed CANCELED
+with zero pending activities and a released journal lease. All 23 journal
+operations completed, with seven provider dispatch/exchange records. Independently
+reviewed expired-run accounting settled $1.960685 known local estimated usage at
+17:09:56 UTC, with no unknown charge. The two opening attempts total $2.172960
+on this estimated basis. Original reservations, lineage claims and evidence remain.
+No complete business report, investment decision, current-thesis publication or
+paper cycle resulted. The separate paper tranche was not installed.
+
+Offline remediation streams canonical journal rows instead of materializing entire
+tables; all five actual ancestor journal hashes remain identical. The largest
+ancestor was approximately 228 MB, and streamed hashing peaked at approximately
+38 MiB RSS. New workflows use a versioned single-attempt activity policy and block
+until explicit resume after failure. Pre-patch histories retain their original
+command sequence and pass replay. This prevents unattended activity retries; it
+does not establish investment acceptance or resolve the entire timeout by itself.
+
+Private evidence: `state/current-refresh-repeat-20261130/`,
+`state/current-refresh-repeat-close-20261130/`, and
+`state/current-refresh-slow-path-20261130/`. The exact executed stop helper and
+review are retained with `executed-` prefixes; later tightened local candidates
+were not the executed artifacts.
+
+Post-closure restoration is confirmed: both services run the same deployed image
+with ordinary $20/day, $20/run, 240,000-byte / 64-tool / 600-second limits and a
+2 GiB worker. The original pause is unchanged. All 83 prior spending rows match
+byte-for-byte; the sole new row is the known $1.960685 settlement. A narrow
+reviewed maintenance-command parser repair was required before restoration:
+recognize the exact global `/run/config.toml` option and boolean `tick --event`,
+while retaining executor ownership, pause, order and strict-stop checks. Eighteen
+focused parser tests passed; two earlier refusals made no configuration changes.
+
+Fresh read-only broker evidence at 17:19:02 UTC confirms $99,655.93 cash, one AAPL
+share and zero open orders. Temporal reports no active workflows. The broker
+collector ran separately from the worker and exited cleanly. No new fill is claimed.
+The full offline suite passed 1,989 tests (seven skipped, one paper test excluded),
+and lint/format checks passed. These results precede any further profiling-driven
+code change and do not establish a successful current research run.
+
+Separate no-network, read-only profiles of the exact saved continuation found
+18.46 seconds / 906,656 KiB peak RSS for the original authority check and
+27.92 seconds / 556,592 KiB for the streamed variant under different host
+contention. This establishes lower peak memory, not faster execution. Recursive
+ancestry reconstruction and canonical JSON serialization dominate the measured
+local work. Every model/tool operation, including replay, invokes this guard;
+repetition materially consumes the activity deadline. Provider latency and other
+stage work are not measured by this isolated comparison.
+
+A strict JSON-tree comparison candidate was tested and rejected: its isolated
+check took 31.21 seconds versus 27.92 seconds for streaming alone. It is retained
+only as private diagnostic evidence and is not part of the change. The final
+production diff retains lossless streamed hashing and versioned single-attempt
+activities; it does not claim the complete latency problem is solved.

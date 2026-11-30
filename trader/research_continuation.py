@@ -23,6 +23,23 @@ SYNTHESIS_SCHEMA = "research-synthesis-v1"
 ALL_REPORTS = (*REUSED, "valuation", "adversarial")
 
 
+def _journal_table_fingerprint(rows):
+    """Hash the existing canonical row-list format without materializing the table.
+
+    JSON's list separator is deliberately identical to models.dumps; old bundle
+    receipts remain valid. SQLite iteration bounds temporary storage to one row.
+    """
+    digest = hashlib.sha256(b"[")
+    separator = b""
+    for row in rows:
+        digest.update(separator)
+        normalized = [{"sha256": _hash_bytes(c)} if isinstance(c, bytes) else c for c in row]
+        digest.update(dumps(normalized).encode())
+        separator = b", "
+    digest.update(b"]")
+    return digest.hexdigest()
+
+
 def _require(value, message):
     if not value:
         raise ValueError(message)
@@ -203,11 +220,8 @@ def _export_parent_bundle(root, reference, store, *, allow_continuation, allow_c
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall():
                 _require(re.fullmatch("[a-z_]+", table), "Unexpected parent table name")
-                rows = db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()
-                normalized = [
-                    [{"sha256": _hash_bytes(c)} if isinstance(c, bytes) else c for c in row] for row in rows
-                ]
-                tables[table] = fingerprint(normalized)
+                rows = db.execute(f'SELECT * FROM "{table}" ORDER BY rowid')
+                tables[table] = _journal_table_fingerprint(rows)
         terminal = store.get(reference["run_key"], "research_workflow_terminal")
         if not allow_completed:
             _require(

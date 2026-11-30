@@ -17,6 +17,19 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+November 30 supervised repeat: **canceled after a business activity timeout; paper
+trading remains paused**. Exact cancellation and zero pending activities are
+confirmed. Immutable accounting settled $1.960685 in known local estimated usage,
+with no unknown charge; the two opening attempts total $2.172960, not a provider
+bill. No complete current research, thesis publication or paper cycle resulted.
+Ordinary limits and both services are restored, preserving all prior spending
+rows and the original pause. Fresh broker evidence confirms $99,655.93 cash,
+one AAPL share and no open orders. Offline fixes reduce journal-validation memory and make new workflow activities
+stop after one failure rather than automatically retrying. Full timeout diagnosis
+and current investment acceptance remain incomplete; see the latest live-readiness
+entry for evidence and restoration status.
+
+
 November 29 supervised opening attempt: **canceled; paper trading remains paused**.
 `held-aapl-current-refresh-20261130-1` started once inside the approved window.
 The worker hit its 1 GiB memory limit while a monitoring subprocess loaded the

@@ -22,6 +22,10 @@ RETRY_POLICY = RetryPolicy(
         "InvalidReceipt",
     ],
 )
+SINGLE_ATTEMPT_PATCH = "research-stage-single-attempt-v1"
+SINGLE_ATTEMPT_POLICY = RetryPolicy(maximum_attempts=1)
+
+
 _cancellation_event: ContextVar[Event | None] = ContextVar("research_stage_cancellation", default=None)
 
 
@@ -184,7 +188,9 @@ class ResearchWorkflow:
                     {**reference, "stage": self.stage},
                     start_to_close_timeout=timedelta(minutes=15),
                     heartbeat_timeout=timedelta(seconds=10),
-                    retry_policy=RETRY_POLICY,
+                    retry_policy=(
+                        SINGLE_ATTEMPT_POLICY if workflow.patched(SINGLE_ATTEMPT_PATCH) else RETRY_POLICY
+                    ),
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
             except ActivityError:

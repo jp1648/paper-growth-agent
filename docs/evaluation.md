@@ -552,3 +552,17 @@ prior decision and analytical addendum stay available. These are disclosed model
 view selections, not lossless compression or economic validation. Large retrieval
 transcripts may still hit the unchanged context limit; offline tail measurement
 is required before authorizing a run.
+
+
+New durable workflows make one attempt per stage activity. A timeout or transient
+failure blocks the workflow until an explicit reviewed resume; it no longer
+automatically starts another activity attempt. The Temporal patch marker preserves
+replay of older histories with their original retry policy. Resume still uses the
+same immutable run identity and journal, and does not bypass ambiguous-cost,
+funding, expiry or continuation checks. A resume signal is not spending authority.
+
+Continuation integrity checks stream each journal table in its existing canonical
+row order and encoding. Existing receipt hashes remain unchanged, and parent
+state is still revalidated before dispatch; this is a memory optimization, not
+caching or removal of authorization checks. Large individual rows and repeated
+recursive validation can still be expensive and require realistic profiling.

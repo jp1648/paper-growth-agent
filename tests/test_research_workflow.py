@@ -125,7 +125,7 @@ def test_ambiguous_activity_waits_for_manual_resume():
     asyncio.run(exercise())
 
 
-def test_correction_branch_and_bounded_transient_retries():
+def test_correction_branch_requires_explicit_resume_after_failure():
     async def exercise():
         calls = []
         fail_acquisition = True
@@ -170,12 +170,12 @@ def test_correction_branch_and_bounded_transient_retries():
                     env.client, "paper:PG:retry", MANIFEST, "research-retry"
                 )
                 assert (await wait_for(handle, "acquisition", "blocked"))["completed_count"] == 0
-                assert calls == ["acquisition"] * 3
+                assert calls == ["acquisition"]
                 fail_acquisition = False
                 await handle.signal(ResearchWorkflow.resume)
                 finished = await handle.result()
                 assert finished["state"] == "complete" and finished["completed_count"] == 10
-                assert calls.count("acquisition") == 4 and calls.count("correction:valuation") == 1
+                assert calls.count("acquisition") == 2 and calls.count("correction:valuation") == 1
 
     asyncio.run(exercise())
 
@@ -273,5 +273,97 @@ def test_server_cancel_waits_for_inflight_handler():
                     await asyncio.wait_for(handle.result(), 15)
                 assert operations == ["current_started", "current_finished"]
                 assert not lease_active.is_set()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("patched,attempts", [(True, 1), (False, 3)])
+def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch, patched, attempts):
+    from temporalio.exceptions import ActivityError, RetryState, TimeoutError, TimeoutType
+
+    import trader.research_workflow as module
+
+    async def exercise():
+        coordinator = ResearchWorkflow()
+        calls = []
+        blocked = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def execute(name, request, **options):
+            calls.append(request["stage"])
+            assert options["retry_policy"].maximum_attempts == attempts
+            if len(calls) == 1:
+                timeout = TimeoutError(
+                    "stage timeout", type=TimeoutType.START_TO_CLOSE, last_heartbeat_details=[]
+                )
+                error = ActivityError(
+                    "activity failed",
+                    scheduled_event_id=1,
+                    started_event_id=2,
+                    identity="worker",
+                    activity_type=name,
+                    activity_id="one",
+                    retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
+                )
+                raise error from timeout
+            return {"status": "complete", "receipt_ref": "journal:" + request["stage"]}
+
+        async def wait_condition(predicate):
+            blocked.set()
+            await resume.wait()
+            assert predicate()
+
+        monkeypatch.setattr(module.workflow, "patched", lambda name: patched)
+        monkeypatch.setattr(module.workflow, "execute_activity", execute)
+        monkeypatch.setattr(module.workflow, "cancellation_reason", lambda: None)
+        monkeypatch.setattr(module.workflow, "wait_condition", wait_condition)
+        task = asyncio.create_task(coordinator.run({"run_key": "timeout-one", "manifest_hash": MANIFEST}))
+        await blocked.wait()
+        await asyncio.sleep(0)
+        assert coordinator.state == "blocked" and calls == ["acquisition"]
+        coordinator.resume()
+        resume.set()
+        assert (await task)["state"] == "complete"
+        assert calls == [
+            "acquisition",
+            "acquisition",
+            "business",
+            "catalysts",
+            "valuation",
+            "adversarial",
+            "lead",
+            "commit",
+        ]
+
+    asyncio.run(exercise())
+
+
+def test_pre_patch_history_replays_without_changing_retry_policy(monkeypatch):
+    from temporalio.worker import UnsandboxedWorkflowRunner
+
+    import trader.research_workflow as module
+
+    async def exercise():
+        def handler(request):
+            return {"status": "complete", "receipt_ref": "journal:" + request["stage"]}
+
+        async with await WorkflowEnvironment.start_local() as env:
+            activity = ResearchActivities(handler)
+            # Generate the exact pre-patch command sequence: no marker, original three attempts.
+            with monkeypatch.context() as patch:
+                patch.setattr(module.workflow, "patched", lambda _: False)
+                async with Worker(
+                    env.client,
+                    task_queue="legacy-retry-history",
+                    workflows=[ResearchWorkflow],
+                    activities=[activity.research_stage],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    handle = await start_research_workflow(
+                        env.client, "legacy-retry-history", MANIFEST, "legacy-retry-history"
+                    )
+                    assert (await handle.result())["state"] == "complete"
+                    history = await handle.fetch_history()
+            await Replayer(workflows=[ResearchWorkflow]).replay_workflow(history)
 
     asyncio.run(exercise())
