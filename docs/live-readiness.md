@@ -6839,3 +6839,28 @@ Every iteration correctly refused the expired child authorization after those
 checks. Peak RSS was 554,764 KiB. This demonstrates lower repeated local validation
 cost; it does not establish full research completion, provider latency or acceptance.
 No paid retry occurred during profiling.
+
+Release `b2b02372e7c1b0b1d5e8257c86ad7bcb605b8928` is deployed as image
+`sha256:3a6dbc65986634ead91c9379eb149bffd57ee67e6505cc340c43447e44301ed5`.
+Cloud Build `2e8dbd37-d7e6-4602-9bb3-6315d05435cb` and both GitHub checks
+(`46475611175`, `46475597568`) succeeded, including coverage, safety mutations,
+secret scanning and dashboard checks. The exact release received independent
+approval. Deployment and maintenance-aware verification passed; reviewed source
+hashes, unchanged ordinary configuration, original pause and protected ledger
+history were verified. A generic read-only verification first refused the paused
+executor's own maintenance process; the existing reviewed maintenance-aware
+check completed with the same foreign-process and no-active-work gates.
+
+The earlier `dbac1fc` intermediate image was built but never deployed. No new
+paid research, thesis publication, paper cycle, order, study activation or unpause
+was performed after the canceled attempt. The one-attempt/no-retry scope is
+exhausted; a replacement paid attempt needs renewed authorization and its own
+fresh funding/lineage/acceptance preflight. Current investment acceptance and
+broker-fill acceptance remain incomplete.
+
+Independent host verification at 17:53:32 UTC confirmed clean worker exit 0,
+corroborated intentional executor shutdown, both new-image services active and
+unchanged protected rows plus the original journal prefix. Eleven new journal
+entries were limited to reconciliation and stream connection events. Cash remains
+$99,655.93, with one AAPL share and no open orders; only market marks, derived
+buying-power fields and timestamps changed.
