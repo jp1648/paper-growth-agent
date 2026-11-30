@@ -33,7 +33,7 @@ def validate_descriptor(value):
         raise ValueError("Invalid research continuation descriptor")
 
 
-def check_continuation(cfg, store, root, context, *, consume=False):
+def check_continuation(cfg, store, root, context, *, consume=False, parent_verifier=None):
     """Verify immutable imports and current authority, including before paid dispatch."""
     from .research_continuation import accounted_ancestry_cost, validate_bundle, validate_parent_state
 
@@ -62,7 +62,15 @@ def check_continuation(cfg, store, root, context, *, consume=False):
         cfg=cfg,
         current_snapshot=store.get("snapshot"),
     )
-    validate_parent_state(store, Path(root), bundle)
+    if parent_verifier is None:
+        validate_parent_state(store, Path(root), bundle)
+    else:
+        parent_verifier(
+            store,
+            Path(root),
+            bundle,
+            binding={"context": fingerprint(context), "config": fingerprint(cfg), "descriptor": descriptor},
+        )
     approval = store.get(child, "research_continuation_authorization")
     fields = {
         "parent",

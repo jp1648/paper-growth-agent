@@ -6822,3 +6822,20 @@ check took 31.21 seconds versus 27.92 seconds for streaming alone. It is retaine
 only as private diagnostic evidence and is not part of the change. The final
 production diff retains lossless streamed hashing and versioned single-attempt
 activities; it does not claim the complete latency problem is solved.
+
+The final latency fix retains a fully validated parent identity proof within one
+activity. Every later dispatch still rehashes the actual files, all journal tables
+and schemas, and all ledger query results; current child controls are not cached.
+Independent review found and fixed an initial-capture change/restore race and a
+contradictory active-experiment case. The complete offline suite now passes 2,009
+tests (seven skipped, one paper test excluded), plus lint/format checks.
+
+The controlled listener-stopped comparison measured 17.45 seconds original versus
+16.05 seconds streamed; the listener was restored in finally with unchanged worker,
+configuration and pause. A subsequent read-only identity-verifier profile measured
+22.79 seconds for its first full capture, then 4.33 and 6.63 seconds for complete
+repeat checks covering five ancestor journals and 41 ledger SELECT dependencies.
+Every iteration correctly refused the expired child authorization after those
+checks. Peak RSS was 554,764 KiB. This demonstrates lower repeated local validation
+cost; it does not establish full research completion, provider latency or acceptance.
+No paid retry occurred during profiling.

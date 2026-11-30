@@ -25,9 +25,11 @@ bill. No complete current research, thesis publication or paper cycle resulted.
 Ordinary limits and both services are restored, preserving all prior spending
 rows and the original pause. Fresh broker evidence confirms $99,655.93 cash,
 one AAPL share and no open orders. Offline fixes reduce journal-validation memory and make new workflow activities
-stop after one failure rather than automatically retrying. Full timeout diagnosis
-and current investment acceptance remain incomplete; see the latest live-readiness
-entry for evidence and restoration status.
+stop after one failure rather than automatically retrying. The repeated validation bottleneck is now fixed offline: actual repeat checks
+fell from roughly 16–18 seconds to 4.3–6.6 seconds while retaining content and
+ledger checks. All 2,009 offline tests pass. Full paid research completion and
+current investment acceptance remain unverified; see the latest live-readiness
+entry for release evidence and restoration status.
 
 
 November 29 supervised opening attempt: **canceled; paper trading remains paused**.

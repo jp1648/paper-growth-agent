@@ -566,3 +566,13 @@ row order and encoding. Existing receipt hashes remain unchanged, and parent
 state is still revalidated before dispatch; this is a memory optimization, not
 caching or removal of authorization checks. Large individual rows and repeated
 recursive validation can still be expensive and require realistic profiling.
+
+An activity-local parent verifier avoids reconstructing unchanged nested ancestry
+after its first complete validation. Each dispatch still hashes original file
+bytes and every journal table/schema, rereads every authoritative ledger query
+observed during the initial validation, and independently checks the current
+child bundle, authorization, funding, pause and expiry. The initial file inventory
+is bound to the expected semantic artifacts and rechecked after validation; a
+fresh ledger transaction detects concurrent commits. Any change discards the
+proof and blocks dispatch. Proofs are bound to one activity/context/configuration;
+there is no process-global, metadata-only or cross-run cache.

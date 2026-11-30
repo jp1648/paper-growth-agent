@@ -117,7 +117,7 @@ def reconcile_if_stale(cfg, store):
     service.reconcile()
 
 
-def check_runtime(config_path, root, reference):
+def check_runtime(config_path, root, reference, *, parent_verifier=None):
     """Recheck authority in each model/tool thread, before recording a pending operation."""
     cfg = Settings.load(config_path)
     store = Store(cfg.database)
@@ -131,7 +131,7 @@ def check_runtime(config_path, root, reference):
             if manifest["context"].get("continuation") is not None:
                 from .research_continuation_authority import check_continuation
 
-                check_continuation(cfg, store, root, manifest["context"])
+                check_continuation(cfg, store, root, manifest["context"], parent_verifier=parent_verifier)
         except (ValueError, TypeError, KeyError, OSError) as exc:
             raise StageConfigurationError("Research runtime or account controls changed") from exc
         records = store.db.execute(
@@ -176,6 +176,9 @@ def stage_handler(config_path, root):
             models = DeepResearchTeam(cfg, store, None).models(durable=True)
         finally:
             store.db.close()
+        from .research_continuation_identity import ParentStateVerifier
+
+        parent_verifier = ParentStateVerifier()
         try:
             return ResearchStages(
                 cfg,
@@ -185,7 +188,9 @@ def stage_handler(config_path, root):
                 models,
                 run_directory(root, reference["run_key"]),
                 manifest["binding"],
-                before_dispatch=lambda: check_runtime(config_path, root, reference),
+                before_dispatch=lambda: check_runtime(
+                    config_path, root, reference, parent_verifier=parent_verifier
+                ),
             )(request)
         finally:
             if isinstance(models, dict):
