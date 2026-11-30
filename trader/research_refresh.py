@@ -10,6 +10,7 @@ from .paper_dispatch import fingerprint
 from .research_manifest import run_directory
 
 SCHEMA = "research-current-refresh-v1"
+MAX_CANCELED_REFRESH_PARENTS = 2
 
 
 def export_refresh_bundle(root, reference, store, delta):
@@ -41,8 +42,9 @@ def export_refresh_bundle(root, reference, store, delta):
     )
     if canceled:
         _require(
-            ancestor.get("schema") == SCHEMA and "repeat_of" not in ancestor,
-            "Only one canceled refresh repeat is supported",
+            ancestor.get("schema") == SCHEMA
+            and _historical_inputs(ancestor)[1] < MAX_CANCELED_REFRESH_PARENTS,
+            "Canceled refresh repetition limit reached",
         )
         _require(reference["run_key"] != ancestor["parent"]["run_key"], "Repeated ancestor identity")
         core["repeat_of"] = copy.deepcopy(ancestor["parent"])
@@ -60,31 +62,41 @@ def export_refresh_bundle(root, reference, store, delta):
     return core
 
 
-def historical_inputs(bundle):
-    """Select authenticated completed evidence; never promote canceled partial reports."""
+def _historical_inputs(bundle):
     from .research_continuation import _require
 
-    if "repeat_of" not in bundle:
-        _require("completion" in bundle, "Completed historical source required")
-        return bundle
-    ancestor = bundle["ancestor_bundle"]
-    _require(
-        bundle["terminal"] == {"reference": bundle["parent"], "status": "canceled"}
-        and "completion" not in bundle
-        and ancestor.get("schema") == SCHEMA
-        and "repeat_of" not in ancestor
-        and bundle["repeat_of"] == ancestor["parent"]
-        and bundle["parent"]["run_key"] != ancestor["parent"]["run_key"]
-        and bundle["manifest"]["context"].get("continuation")
-        == {
-            "mode": "current_refresh",
-            "parent": ancestor["parent"],
-            "bundle_sha256": fingerprint(ancestor),
-        },
-        "Invalid canceled refresh repeat lineage",
-    )
-    _require("completion" in ancestor, "Completed historical source required")
-    return ancestor
+    seen = set()
+    repeats = 0
+    while True:
+        identity = bundle["parent"]["run_key"]
+        _require(identity not in seen, "Repeated refresh ancestor identity")
+        seen.add(identity)
+        if "repeat_of" not in bundle:
+            _require("completion" in bundle, "Completed historical source required")
+            return bundle, repeats
+        _require(repeats < MAX_CANCELED_REFRESH_PARENTS, "Canceled refresh repetition limit reached")
+        ancestor = bundle["ancestor_bundle"]
+        _require(
+            bundle["terminal"] == {"reference": bundle["parent"], "status": "canceled"}
+            and "completion" not in bundle
+            and ancestor.get("schema") == SCHEMA
+            and bundle["repeat_of"] == ancestor["parent"]
+            and bundle["parent"]["run_key"] != ancestor["parent"]["run_key"]
+            and bundle["manifest"]["context"].get("continuation")
+            == {
+                "mode": "current_refresh",
+                "parent": ancestor["parent"],
+                "bundle_sha256": fingerprint(ancestor),
+            },
+            "Invalid canceled refresh repeat lineage",
+        )
+        bundle = ancestor
+        repeats += 1
+
+
+def historical_inputs(bundle):
+    """Select completed evidence through at most two explicitly authorized cancellations."""
+    return _historical_inputs(bundle)[0]
 
 
 def validate_refresh_bundle(

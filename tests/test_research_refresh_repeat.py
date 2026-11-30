@@ -23,9 +23,8 @@ from trader.research_refresh import export_refresh_bundle
 from trader.research_team import Budget, ResearchDesk
 
 
-@pytest.fixture
-def canceled_refresh(refresh):  # noqa: F811
-    store, root, cfg, historical, context = refresh
+def cancel_fixture(case, *, spend_key="refresh-spend", cost="0.212275"):
+    store, root, cfg, historical, context = case
     binding = {
         "run_key": context["run_key"],
         "experiment_id": store.scope,
@@ -67,17 +66,17 @@ def canceled_refresh(refresh):  # noqa: F811
     desk.reports = {"business": {"partial": "NOT accepted or reusable"}}
     snapshot = desk.checkpoint()
     snapshot["budget"]["models"] = 1
-    snapshot["budget"]["reserved"] = "0.212275"
-    snapshot["budget"]["events"].append(["model_cost", {"estimated_usd": "0.212275"}])
+    snapshot["budget"]["reserved"] = cost
+    snapshot["budget"]["events"].append(["model_cost", {"estimated_usd": cost}])
     receipt = {
         "status": "settled",
         "unknown_total": False,
         "outcome": "aborted_accounted",
         "run_key": context["run_key"],
         "manifest_hash": reference["manifest_hash"],
-        "spend_key": "refresh-spend",
-        "known_usd": "0.212275",
-        "settlement_usd": "0.212275",
+        "spend_key": spend_key,
+        "known_usd": cost,
+        "settlement_usd": cost,
         "operation_key": None,
         "closed_at": now().isoformat(),
     }
@@ -86,14 +85,14 @@ def canceled_refresh(refresh):  # noqa: F811
         journal.save_state(snapshot)
         journal.record_accounting_receipt(receipt)
     store.put(
-        "refresh-spend",
+        spend_key,
         {
             "status": "settled",
             "unknown_total": False,
             "outcome": "aborted_accounted",
             "run_key": context["run_key"],
             "experiment_id": store.scope,
-            "usd": "0.212275",
+            "usd": cost,
             "config_sha256": binding["config_sha256"],
             "accounting_receipt_sha256": fingerprint(receipt),
         },
@@ -108,6 +107,24 @@ def canceled_refresh(refresh):  # noqa: F811
     delta = copy.deepcopy(historical["evidence_delta"])
     delta["as_of"] = now().isoformat()
     return store, root, cfg, historical, reference, delta
+
+
+@pytest.fixture
+def canceled_refresh(refresh):  # noqa: F811
+    return cancel_fixture(refresh)
+
+
+@pytest.fixture
+def twice_canceled(canceled_refresh):
+    store, root, cfg, _historical, reference, delta = canceled_refresh
+    bundle = export_refresh_bundle(root, reference, store, delta)
+    context = copy.deepcopy(bundle["manifest"]["context"])
+    context.update(
+        run_key="first-repeat-canceled",
+        current_timestamp=now().isoformat(),
+        continuation={"mode": "current_refresh", "parent": reference, "bundle_sha256": fingerprint(bundle)},
+    )
+    return cancel_fixture((store, root, cfg, bundle, context), spend_key="second-spend", cost="1.960685")
 
 
 def test_repeat_preserves_claim_cost_and_imports_only_completed_inputs(canceled_refresh):
@@ -239,3 +256,97 @@ def test_repeated_or_fabricated_completion_chain_is_refused(canceled_refresh):
     fake["ancestor_bundle"]["repeat_of"] = {}
     with pytest.raises(ValueError, match="lineage"):
         historical_inputs(fake)
+
+
+def test_second_repeat_preserves_both_claims_costs_and_original_inputs(twice_canceled):
+    from trader.research_refresh import historical_inputs
+
+    store, root, cfg, previous, reference, delta = twice_canceled
+    before = list(
+        store.db.execute(
+            "SELECT * FROM documents WHERE kind IN ('research_spend','research_continuation_consumed') ORDER BY scope,kind,key"
+        )
+    )
+    bundle = export_refresh_bundle(root, reference, store, delta)
+    historical = historical_inputs(bundle)
+    assert historical == historical_inputs(previous)
+    assert accounted_ancestry_cost(bundle) == accounted_ancestry_cost(historical) + dec("0.212275") + dec(
+        "1.960685"
+    )
+    validate_parent_state(store, root, bundle)
+    context = copy.deepcopy(bundle["manifest"]["context"])
+    context.update(
+        run_key="replacement",
+        current_timestamp=now().isoformat(),
+        continuation={"mode": "current_refresh", "parent": reference, "bundle_sha256": fingerprint(bundle)},
+    )
+    validate_bundle(
+        bundle,
+        context,
+        fingerprint(bundle),
+        experiment_id=store.scope,
+        cfg=cfg,
+        current_snapshot=store.get("snapshot"),
+    )
+    desk = ResearchDesk(
+        cfg,
+        Evidence(),
+        context,
+        copy.deepcopy(historical["snapshot"]["desk"]["companies"]["ACME"]),
+        Budget(cfg),
+        None,
+    )
+    import_into_desk(desk, bundle)
+    assert not desk.reports and not desk.report_times and desk.budget.models == 0
+    assert desk.calculations == historical["snapshot"]["desk"]["calculations"]
+    assert desk.continuation["parent_lineage"]["canceled_partial_reports_reused"] is False
+    assert before == list(
+        store.db.execute(
+            "SELECT * FROM documents WHERE kind IN ('research_spend','research_continuation_consumed') ORDER BY scope,kind,key"
+        )
+    )
+
+
+def test_third_repeat_requires_new_design_not_automatic_extension(twice_canceled):
+    store, root, cfg, _, reference, delta = twice_canceled
+    bundle = export_refresh_bundle(root, reference, store, delta)
+    context = copy.deepcopy(bundle["manifest"]["context"])
+    context.update(
+        run_key="second-repeat-canceled",
+        current_timestamp=now().isoformat(),
+        continuation={"mode": "current_refresh", "parent": reference, "bundle_sha256": fingerprint(bundle)},
+    )
+    _, _, _, _, third, latest = cancel_fixture(
+        (store, root, cfg, bundle, context), spend_key="third-spend", cost="0.10"
+    )
+    with pytest.raises(ValueError, match="repetition limit"):
+        export_refresh_bundle(root, third, store, latest)
+
+
+@pytest.mark.parametrize("mutation", ["old_claim", "new_unknown", "old_pending", "duplicate_id"])
+def test_second_repeat_rechecks_entire_chain(twice_canceled, mutation):
+    store, root, _, previous, reference, delta = twice_canceled
+    if mutation == "old_claim":
+        store.put(
+            previous["ancestor_bundle"]["parent"]["run_key"], {"claim": {}}, "research_continuation_consumed"
+        )
+    elif mutation == "new_unknown":
+        value = store.get("second-spend", "research_spend", scope="global")
+        value["unknown_total"] = True
+        store.put("second-spend", value, "research_spend", scope="global")
+    elif mutation == "old_pending":
+        with sqlite3.connect(run_directory(root, previous["parent"]["run_key"]) / "operations.sqlite") as db:
+            db.execute(
+                "INSERT INTO operations(key,request_hash,status,state_type,state) VALUES ('pending','h','pending','json',?)",
+                (b"{}",),
+            )
+    else:
+        from trader.research_refresh import historical_inputs
+
+        fake = copy.deepcopy(export_refresh_bundle(root, reference, store, delta))
+        fake["ancestor_bundle"]["parent"] = copy.deepcopy(fake["parent"])
+        with pytest.raises(ValueError):
+            historical_inputs(fake)
+        return
+    with pytest.raises(ValueError):
+        export_refresh_bundle(root, reference, store, delta)

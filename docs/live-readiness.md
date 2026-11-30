@@ -6864,3 +6864,14 @@ unchanged protected rows plus the original journal prefix. Eleven new journal
 entries were limited to reconciliation and stream connection events. Cash remains
 $99,655.93, with one AAPL share and no open orders; only market marks, derived
 buying-power fields and timestamps changed.
+
+## November 30 authorized replacement preparation
+
+The user approved one replacement research attempt capped at $17.80 within the
+existing $40 opening plan. The two canceled attempts remain recorded at $2.172960
+combined local estimated usage; $20 for a paper cycle remains conditional on
+accepted current research and every operating gate. No automatic retry is allowed.
+The replacement preserves both canceled ancestors and their claims, imports only
+the completed historical evidence, and rejects a third canceled-refresh extension.
+Fresh funding and exact deployed-source checks are required before admission.
+Trading remains paused; this authorization is not evidence of completed research.

@@ -17,6 +17,10 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+The user has approved one replacement attempt capped at $17.80 within the existing
+$40 plan. Preparation is underway; no replacement has been admitted yet. Both
+canceled attempts and costs remain intact, and paper trading stays paused.
+
 November 30 supervised repeat: **canceled after a business activity timeout; paper
 trading remains paused**. Exact cancellation and zero pending activities are
 confirmed. Immutable accounting settled $1.960685 in known local estimated usage,
