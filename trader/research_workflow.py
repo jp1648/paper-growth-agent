@@ -27,6 +27,13 @@ SINGLE_ATTEMPT_POLICY = RetryPolicy(maximum_attempts=1)
 STAGE_TIMEOUT_PATCH = "research-stage-thirty-minute-timeout-v1"
 
 
+_stage_deadline: ContextVar[Callable | None] = ContextVar("research_stage_deadline", default=None)
+
+
+def stage_deadline_check():
+    return _stage_deadline.get()
+
+
 _cancellation_event: ContextVar[Event | None] = ContextVar("research_stage_cancellation", default=None)
 
 
@@ -128,7 +135,11 @@ class ResearchActivities:
                 "invalid stage request", type="StageConfigurationError", non_retryable=True
             )
         stop = Event()
+        from .research_deadline import StageDeadline
+
+        deadline = StageDeadline(activity.info(), stop) if activity.in_activity() else None
         token = _cancellation_event.set(stop)
+        deadline_token = _stage_deadline.set(deadline)
         handler_task = asyncio.create_task(asyncio.to_thread(self.stage_handler, request))
         try:
             try:
@@ -157,6 +168,7 @@ class ResearchActivities:
         except Exception as exc:
             raise ApplicationError("stage failed", type="StageFailure") from exc
         finally:
+            _stage_deadline.reset(deadline_token)
             _cancellation_event.reset(token)
         if not valid_receipt(receipt) or not valid_transition(request["stage"], receipt):
             raise ApplicationError("invalid stage receipt", type="InvalidReceipt", non_retryable=True)

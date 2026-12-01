@@ -274,6 +274,14 @@ histories replay their original 15-minute timeout. This activity limit applies t
 all new workflows and does not increase their cumulative research budget or enable
 automatic retries. An already admitted HTTP call may finish after a boundary;
 terminal accounting must confirm its outcome before closing a reservation.
+The worker also derives a local wall deadline from the actual Temporal activity's
+start time and configured start-to-close timeout. It checks that same deadline
+before and after dispatch preflight, before recording a pending operation, before
+calling a tool handler, and immediately before a new provider send. An expired
+activity cannot rely on delayed cancellation delivery to start more work. A
+response already in flight is still persisted and accounted; completed journal
+entries are never erased. This does not extend any timeout, funding, or evidence
+freshness limit.
 
 ### Executing independently accepted research without another research run
 

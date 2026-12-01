@@ -98,6 +98,9 @@ class ResearchStages:
         self.manifest_hash = fingerprint(binding)
         self.x_factory, self.desk_factory, self.store_factory = x_factory, desk_factory, store_factory
         self.before_dispatch = before_dispatch
+        from .research_workflow import stage_deadline_check
+
+        self.deadline_check = stage_deadline_check()
 
     def __call__(self, request):
         if (
@@ -306,13 +309,19 @@ class ResearchStages:
         state = {"acquisition_budget": budget.checkpoint(), "acquisition_plan": plan}
 
         def preflight():
+            if self.deadline_check is not None:
+                self.deadline_check()
             budget.check()
             if self.before_dispatch is not None:
                 self.before_dispatch()
+            if self.deadline_check is not None:
+                self.deadline_check()
 
         cached = journal.begin(key, request_hash, state, preflight=preflight)
         if cached is not None:
             return cached["result"]
+        if self.deadline_check is not None:
+            self.deadline_check()
         result = handler()
         journal.complete(
             key,
@@ -397,6 +406,7 @@ class ResearchStages:
                 thread_id=self.context["run_key"],
                 stop_event=stop,
                 before_dispatch=self.before_dispatch,
+                deadline_check=self.deadline_check,
             )
             opened.append(checkpoint)
             return checkpoint
@@ -420,8 +430,12 @@ class ResearchStages:
         if role in done:
             return
         _check_cancelled(cancellation_event())
+        if self.deadline_check is not None:
+            self.deadline_check()
         if self.before_dispatch is not None:
             self.before_dispatch()
+        if self.deadline_check is not None:
+            self.deadline_check()
         desk.budget.tool()
         desk.budget.events.append(("research_delegation_reserved", {"phase": phase, "role": role}))
         done.append(role)

@@ -8,6 +8,7 @@ import httpx
 
 from .research_journal import JournalError
 
+ACTIVE_DEADLINE = ContextVar("research_provider_deadline", default=None)
 ACTIVE_EXCHANGE = ContextVar("research_provider_exchange", default=None)
 
 
@@ -16,6 +17,9 @@ class ResearchTransport(httpx.BaseTransport):
         self.transport = transport or httpx.HTTPTransport(retries=0)
 
     def handle_request(self, request):
+        deadline_check = ACTIVE_DEADLINE.get()
+        if deadline_check is not None:
+            deadline_check()
         active = ACTIVE_EXCHANGE.get()
         if active is None:
             raise JournalError("Durable model request is outside its leased operation")
@@ -36,6 +40,8 @@ class ResearchTransport(httpx.BaseTransport):
         }
 
         def send():
+            if deadline_check is not None:
+                deadline_check()
             response = self.transport.handle_request(request)
             try:
                 chunks, size = [], 0

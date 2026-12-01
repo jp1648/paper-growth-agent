@@ -10,7 +10,7 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from .research_journal import AmbiguousOperation, JournalError
-from .research_transport import ACTIVE_EXCHANGE
+from .research_transport import ACTIVE_DEADLINE, ACTIVE_EXCHANGE
 
 
 class PausedOperation(AmbiguousOperation):
@@ -55,6 +55,7 @@ class ResearchCheckpoint:
         thread_id: str,
         stop_event=None,
         before_dispatch=None,
+        deadline_check=None,
     ):
         if not phase or not role or not thread_id:
             raise ValueError("Phase, role and thread ID must be nonempty")
@@ -63,6 +64,7 @@ class ResearchCheckpoint:
         self.role = role
         self.stop_event = stop_event
         self.before_dispatch = before_dispatch
+        self.deadline_check = deadline_check
         self.thread_id = _canonical([phase, role, thread_id]).decode()
         self.path = Path(checkpoint_path)
         if self.path == journal.path:
@@ -124,11 +126,24 @@ class ResearchCheckpoint:
         with self.journal.lock:
             if self.stop_event is not None and self.stop_event.is_set():
                 raise ResearchCancelled("Research activity cancelled before dispatch")
+            if self.deadline_check is not None:
+                self.deadline_check()
             if self.before_dispatch is not None:
                 self.before_dispatch()
+            if self.deadline_check is not None:
+                self.deadline_check()
+
+            def admission():
+                if self.deadline_check is not None:
+                    self.deadline_check()
+                if preflight is not None:
+                    preflight()
+                if self.deadline_check is not None:
+                    self.deadline_check()
+
             replay_only = False
             try:
-                cached = self.journal.begin(key, request_hash, self.desk.checkpoint(), preflight=preflight)
+                cached = self.journal.begin(key, request_hash, self.desk.checkpoint(), preflight=admission)
             except AmbiguousOperation as exc:
                 if kind != "model" or not self.journal.replayable_exchange(
                     key, request_hash, self.desk.checkpoint()
@@ -141,9 +156,13 @@ class ResearchCheckpoint:
                 return cached["result"]
             self._active_operation = (key, request_hash)
             token = ACTIVE_EXCHANGE.set((self.journal, key, request_hash, replay_only))
+            deadline_token = ACTIVE_DEADLINE.set(self.deadline_check)
             try:
+                if self.deadline_check is not None:
+                    self.deadline_check()
                 result = handler()
             finally:
+                ACTIVE_DEADLINE.reset(deadline_token)
                 ACTIVE_EXCHANGE.reset(token)
                 self._active_operation = None
             self.journal.complete(key, request_hash, result, self.desk.checkpoint())
@@ -152,4 +171,6 @@ class ResearchCheckpoint:
     def record_dispatch(self, projected_request):
         if self._active_operation is None:
             raise JournalError("Provider dispatch is outside a journaled operation")
+        if self.deadline_check is not None:
+            self.deadline_check()
         return self.journal.record_dispatch(*self._active_operation, projected_request)
