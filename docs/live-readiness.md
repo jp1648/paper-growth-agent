@@ -6888,3 +6888,26 @@ The expired authority must not be reused. Ordinary restoration completed via the
 services run the new image with original config hash `fada4d29…`, unchanged pause
 and 2 GiB worker memory. The lifecycle exited successfully.
 Current investment acceptance and supervised paper-cycle acceptance remain open.
+
+## December 1 renewed unused replacement preparation
+
+The user's “Finish it up” instruction renews scheduling of the unused $17.80
+replacement within the original $40 total, without another attempt or spending
+increase. Fresh host checks at 04:41 UTC confirm the same 84 settled cost records,
+unchanged funding and pause, and no record or run directory for that logical ID.
+The expired November 30 packets remain preserved. Research admission is planned
+after 05:00 UTC (New York midnight), because the runtime rejects runs spanning
+its budget day. Paper execution remains conditional on accepted research and a
+fresh regular-session operating review; no study is activated.
+
+Fresh source capture includes the November 30 Form 4 and explicitly historical
+$352.57 IEX reference, with no executable quote. Offline stress measurements found
+two complete historical calculation reads require 430,515 context bytes and three
+require 521,961. The 560,000-byte stress candidate is not operationally valid because Settings
+caps this field at 500,000. It was never applied. The production-validated
+500,000-byte candidate fits two complete reads at 430,923 bytes with current
+instructions; a third complete read remains explicitly outside the limit.
+Targeted page reads preserve access to every original calculation. The $17.80
+run cap, 128 tools and 1,200-second deadline remain unchanged. This is not proof
+of complete research or unlimited reading. Exact config,
+funding and admission reviews are required before paid dispatch.

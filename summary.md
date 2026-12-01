@@ -17,6 +17,11 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+December 1: the user renewed the unused $17.80 replacement attempt. Preparation
+uses the existing deployed fix, a reviewed 500 KB context allowance, and the
+unchanged dollar/tool/time caps. No paid replacement has started yet. The next
+paper session is conditional on accepted research and fresh operating checks.
+
 The approved $17.80 replacement was not admitted before the November 30 21:00 UTC
 window expired. The reviewed fix is deployed as `9c8ef07`; 2,015 offline tests and
 both CI pipelines passed. No new funding, research or paper cycle was started.
