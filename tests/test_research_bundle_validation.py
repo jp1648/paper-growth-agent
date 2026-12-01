@@ -179,3 +179,143 @@ def test_other_modes_never_reuse_static_validation(monkeypatch, tmp_path):
         )
         assert verifier._proof is None
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("expired", ["delta", "closed", "business", "catalysts"])
+def test_each_dynamic_expiry_independently_blocks_reuse(monkeypatch, tmp_path, expired):
+    """Isolate predicates; synthetic dates are not a valid static provenance claim."""
+    import trader.research_continuation as continuation
+    from trader.research_refresh import validate_current_refresh
+
+    at = now()
+    stamp = at.isoformat()
+    old = (at - timedelta(hours=1) + timedelta(seconds=1)).isoformat()
+    snapshot = {"account": {"id": "a", "cash": "10"}, "positions": [], "orders": []}
+    context = {
+        "current_timestamp": stamp,
+        "portfolio": {"snapshot": snapshot},
+        "runtime_control": {"account_id": "a"},
+    }
+    ancestor = {
+        "manifest": {"context": context},
+        "evidence_delta": {"since": old, "as_of": old if expired == "delta" else stamp},
+        "completion": {"result": {"evidence": {"fetched_at": old}}},
+    }
+    bundle = {
+        "schema": "research-continuation-v1",
+        "refresh_prerequisites": {},
+        "manifest": {"context": context},
+        "ancestor_bundle": ancestor,
+        "receipt": {"closed_at": old if expired == "closed" else stamp},
+        "snapshot": {
+            "desk": {
+                "reports": {"business": {}, "catalysts": {}},
+                "report_times": {
+                    role: old if role == expired else stamp for role in ["business", "catalysts"]
+                },
+            }
+        },
+    }
+
+    def dynamic_full(value, child, expected, *, cfg, current, current_snapshot, **kwargs):
+        continuation.validate_current_bundle(value, child, cfg, current, current_snapshot)
+        validate_current_refresh(
+            value["ancestor_bundle"], value["manifest"]["context"], cfg, current, current_snapshot
+        )
+
+    monkeypatch.setattr(continuation, "validate_bundle", dynamic_full)
+
+    # fingerprint uses supported JSON; a plain dict with attribute access supplies the config.
+    class Config(dict):
+        research_cache_hours = 1
+
+    cfg = Config(research_cache_hours=1)
+    verifier = BundleValidator()
+    raw = dumps(bundle).encode()
+    kwargs = {
+        "root": tmp_path,
+        "experiment_id": "one",
+        "cfg": cfg,
+        "current": at,
+        "current_snapshot": snapshot,
+    }
+    verifier.validate(raw, context, "a" * 64, **kwargs)
+    kwargs["current"] = at + timedelta(seconds=1)
+    for call in [
+        lambda: dynamic_full(bundle, context, "a" * 64, **kwargs),
+        lambda: verifier.validate(raw, context, "a" * 64, **kwargs),
+    ]:
+        with pytest.raises(ValueError, match="expired|stale"):
+            call()
+    assert verifier._proof is None
+
+
+@pytest.mark.parametrize("field", ["cfg", "context", "root", "experiment_id"])
+def test_binding_change_revalidates_even_with_identical_bytes(monkeypatch, tmp_path, field):
+    import trader.research_continuation as module
+
+    calls = []
+    monkeypatch.setattr(module, "validate_bundle", lambda *a, **k: calls.append(1))
+    verifier = BundleValidator()
+    context = {"run_key": "one"}
+    kwargs = {"root": tmp_path, "experiment_id": "one", "cfg": {}, "current_snapshot": {}}
+    raw = b'{"schema":"research-current-refresh-v1"}'
+    verifier.validate(raw, context, "a" * 64, **kwargs)
+    if field == "context":
+        context = {"run_key": "two"}
+    else:
+        kwargs[field] = (
+            tmp_path / "other" if field == "root" else {"changed": True} if field == "cfg" else "other"
+        )
+    verifier.validate(raw, context, "a" * 64, **kwargs)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("boundary", ["authority", "settings", "store", "funding", "emit"])
+def test_outer_failures_clear_successful_static_proof(monkeypatch, tmp_path, boundary):
+    from types import SimpleNamespace
+
+    import trader.research_continuation as continuation
+    import trader.research_continuation_authority as authority
+    import trader.research_runtime as runtime
+
+    monkeypatch.setattr(continuation, "validate_bundle", lambda *a, **k: None)
+    verifier = BundleValidator()
+    verifier.validate(
+        b'{"schema":"research-current-refresh-v1"}',
+        {},
+        "a" * 64,
+        root=tmp_path,
+        experiment_id="one",
+        cfg={},
+        current_snapshot={},
+    )
+    assert verifier._proof is not None
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("fixture failure")
+
+    if boundary == "authority":
+        monkeypatch.setattr(authority, "_check_continuation", fail)
+        operation = lambda: authority.check_continuation(None, None, tmp_path, {}, bundle_validator=verifier)
+    else:
+        db = SimpleNamespace(
+            execute=lambda *a: SimpleNamespace(fetchall=lambda: [("reservation",)]), close=lambda: None
+        )
+        store = SimpleNamespace(db=db, scope="one")
+        monkeypatch.setattr(
+            runtime.Settings,
+            "load",
+            fail if boundary == "settings" else lambda _: SimpleNamespace(database="fixture"),
+        )
+        monkeypatch.setattr(runtime, "Store", fail if boundary == "store" else lambda _: store)
+        monkeypatch.setattr(runtime, "load_manifest", lambda *a: {"context": {"runtime_control": {}}})
+        monkeypatch.setattr(runtime, "control_snapshot", lambda *a: {})
+        monkeypatch.setattr(runtime, "funding_gate", fail if boundary == "funding" else lambda *a, **k: None)
+        monkeypatch.setattr(runtime, "emit", fail)
+        operation = lambda: runtime.check_runtime(
+            "fixture", tmp_path, {"run_key": "one"}, bundle_validator=verifier
+        )
+    with pytest.raises(RuntimeError, match="fixture failure"):
+        operation()
+    assert verifier._proof is None

@@ -119,9 +119,10 @@ def reconcile_if_stale(cfg, store):
 
 def check_runtime(config_path, root, reference, *, parent_verifier=None, bundle_validator=None):
     """Recheck authority in each model/tool thread, before recording a pending operation."""
-    cfg = Settings.load(config_path)
-    store = Store(cfg.database)
+    store = None
     try:
+        cfg = Settings.load(config_path)
+        store = Store(cfg.database)
         try:
             manifest = load_manifest(root, reference, cfg, store.scope)
             if manifest["context"].get("runtime_control") != control_snapshot(
@@ -158,7 +159,8 @@ def check_runtime(config_path, root, reference, *, parent_verifier=None, bundle_
             bundle_validator.clear()
         raise
     finally:
-        store.db.close()
+        if store is not None:
+            store.db.close()
 
 
 def stage_handler(config_path, root):
