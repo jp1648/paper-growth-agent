@@ -277,7 +277,7 @@ terminal accounting must confirm its outcome before closing a reservation.
 
 ### Executing independently accepted research without another research run
 
-A graph invocation may explicitly supply `reviewed_research` containing the original
+A graph invocation may explicitly supply `accepted_research_reference` containing the original
 research `run_key`, result/reference/review/thesis SHA-256 fingerprints, and the
 current `execution_config_sha256`. Its execution run key must be distinct. This
 branch verifies the original completed durable journal, settled accounting and

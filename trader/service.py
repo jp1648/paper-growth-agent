@@ -381,19 +381,19 @@ class Service:
             if prior:
                 if prior["decision"] != decision.model_dump(mode="json"):
                     raise RuntimeError("Intent key reused with different decision")
-                if (prior.get("evidence") or {}).get("reviewed_research") != (evidence or {}).get(
-                    "reviewed_research"
+                if (prior.get("evidence") or {}).get("accepted_research_reference") != (evidence or {}).get(
+                    "accepted_research_reference"
                 ):
                     raise ValueError("Execution research reference changed")
                 self.reconcile()
                 return self.store.get(cid, "intent")
             accepted = None
-            if evidence and evidence.get("reviewed_research") is not None:
+            if evidence and evidence.get("accepted_research_reference") is not None:
                 from .reviewed_execution import resolve
 
                 accepted = resolve(
                     self,
-                    evidence["reviewed_research"],
+                    evidence["accepted_research_reference"],
                     intent_key,
                     claim=True,
                     decision=decision.model_dump(mode="json"),

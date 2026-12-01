@@ -114,7 +114,7 @@ def test_actual_graph_no_paid_work_no_republication_and_single_execution(ready):
     before = store.get("new", "research_committed")
     thesis = store.get("ACME", "thesis")
     graph = build_graph(service, None)
-    payload = {"symbol": "ACME", "run_key": "execute-once", "reviewed_research": d}
+    payload = {"symbol": "ACME", "run_key": "execute-once", "accepted_research_reference": d}
     first = graph.invoke(payload)
     second = graph.invoke(payload)
     assert first["execution"]["status"] == second["execution"]["status"] == "no_order"
@@ -170,7 +170,7 @@ def test_changed_acceptance_or_runtime_refused_without_claim(ready, bad, monkeyp
 def test_existing_pause_and_study_graph_gates_unchanged(ready):
     service, _, d = ready
     graph = build_graph(service, None)
-    p = {"symbol": "ACME", "run_key": "cycle", "reviewed_research": d}
+    p = {"symbol": "ACME", "run_key": "cycle", "accepted_research_reference": d}
     service.kill_path.write_text("pause")
     with pytest.raises(RuntimeError, match="Kill switch"):
         graph.invoke(p)
@@ -189,7 +189,7 @@ def test_fresh_news_and_sec_checks_still_block_orders(ready, trigger, monkeypatc
     else:
         monkeypatch.setattr(service, "filings_since", lambda *a: [{"new": "filing"}])
     outcome = build_graph(service, None).invoke(
-        {"symbol": "ACME", "run_key": "sell-cycle", "reviewed_research": d}
+        {"symbol": "ACME", "run_key": "sell-cycle", "accepted_research_reference": d}
     )
     assert outcome["execution"]["status"] == "rejected"
     assert any(("news" if trigger == "news" else "SEC") in r for r in outcome["execution"]["reasons"])
@@ -200,7 +200,7 @@ def test_wrong_decision_does_not_consume_claim(ready):
     service, result, d = ready
     wrong = {**result["decision"], "confidence": "0.2"}
     with pytest.raises(ValueError, match="Decision differs"):
-        service.execute(wrong, "cycle", {"reviewed_research": d})
+        service.execute(wrong, "cycle", {"accepted_research_reference": d})
     assert not service.store.items("accepted_research_execution")
 
 
@@ -219,7 +219,7 @@ def test_prior_source_intent_cannot_be_reexecuted_under_new_id(ready):
 def test_accepted_reference_never_suppresses_existing_buy_gap_veto(ready):
     service, _, d = ready
     outcome = build_graph(service, None).invoke(
-        {"symbol": "ACME", "run_key": "buy-cycle", "reviewed_research": d}
+        {"symbol": "ACME", "run_key": "buy-cycle", "accepted_research_reference": d}
     )
     assert outcome["execution"]["status"] == "rejected"
     assert any("Adversarial" in reason for reason in outcome["execution"]["reasons"])
@@ -233,7 +233,7 @@ def test_new_accepted_execution_partial_fill_replay_never_resubmits(ready, decis
     service.broker.fixture_fill(entry["client_order_id"], "1")
     service.reconcile()
     graph = build_graph(service, None)
-    payload = {"symbol": "ACME", "run_key": "accepted-sale", "reviewed_research": descriptor}
+    payload = {"symbol": "ACME", "run_key": "accepted-sale", "accepted_research_reference": descriptor}
     result = graph.invoke(payload)
     assert result["execution"]["status"] == "submitted", result["execution"].get("reasons")
     cid = result["execution"]["client_order_id"]
@@ -254,3 +254,19 @@ def test_new_completion_cannot_renew_inherited_freshness(ready):
     with pytest.raises(ValueError, match="stale|cutoff expired"):
         resolve(service, descriptor, "new-execution")
     assert not service.store.items("accepted_research_execution")
+
+
+def test_legacy_reviewed_research_metadata_is_not_execution_authority(env, decision):
+    service, broker, _ = env
+    result = service.execute(
+        decision, "legacy-smoke", {"reviewed_research": "legacy-source", "acceptance_run_key": "smoke"}
+    )
+    assert result["status"] == "submitted" and broker.submits == 1
+    assert not service.store.items("accepted_research_execution")
+
+
+def test_malformed_new_descriptor_remains_fail_closed(env, decision):
+    service, broker, _ = env
+    with pytest.raises(ValueError, match="Exact accepted research reference"):
+        service.execute(decision, "new-descriptor", {"accepted_research_reference": "legacy-source"})
+    assert broker.submits == 0 and not service.store.items("intent")
