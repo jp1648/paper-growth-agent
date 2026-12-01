@@ -17,6 +17,7 @@ class GraphState(TypedDict, total=False):
     trigger: str
     research_only: bool
     finalize_from: str
+    reviewed_research: dict
     study_id: str
     study_stratum: str
     portfolio: dict
@@ -231,6 +232,13 @@ def build_graph(service, team, *, research_client=None):
         }
 
     def research(s):
+        if s.get("reviewed_research") is not None:
+            from .reviewed_execution import resolve
+
+            result = resolve(service, s["reviewed_research"], s["run_key"])
+            if result["decision"]["symbol"] != s["symbol"]:
+                raise ValueError("Accepted research changed symbol")
+            return result
         if research_client is None and (
             any(
                 store.get(s["run_key"], kind) is not None
@@ -318,6 +326,11 @@ def build_graph(service, team, *, research_client=None):
                         "valuation": s["valuation"],
                         "critique": s.get("critique"),
                         "catalysts": s["catalysts"],
+                        **(
+                            {"reviewed_research": s["reviewed_research"]}
+                            if s.get("reviewed_research")
+                            else {}
+                        ),
                     },
                 )
             )

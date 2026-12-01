@@ -381,8 +381,23 @@ class Service:
             if prior:
                 if prior["decision"] != decision.model_dump(mode="json"):
                     raise RuntimeError("Intent key reused with different decision")
+                if (prior.get("evidence") or {}).get("reviewed_research") != (evidence or {}).get(
+                    "reviewed_research"
+                ):
+                    raise ValueError("Execution research reference changed")
                 self.reconcile()
                 return self.store.get(cid, "intent")
+            accepted = None
+            if evidence and evidence.get("reviewed_research") is not None:
+                from .reviewed_execution import resolve
+
+                accepted = resolve(
+                    self,
+                    evidence["reviewed_research"],
+                    intent_key,
+                    claim=True,
+                    decision=decision.model_dump(mode="json"),
+                )
             if decision.action in {"HOLD", "WATCH"}:
                 result = {
                     "client_order_id": cid,
@@ -397,7 +412,7 @@ class Service:
             # Serialization covers fresh reconciliation, risk evaluation, journal commit and POST.
             research_reasons = []
             filing_check = None
-            research = self.store.get(intent_key, "research_result")
+            research = accepted or self.store.get(intent_key, "research_result")
             if research:
                 if decision.action in {"BUY", "ADD"} and not normalization_supported(
                     research.get("valuation", {})

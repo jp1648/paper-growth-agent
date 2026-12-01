@@ -274,3 +274,27 @@ histories replay their original 15-minute timeout. This activity limit applies t
 all new workflows and does not increase their cumulative research budget or enable
 automatic retries. An already admitted HTTP call may finish after a boundary;
 terminal accounting must confirm its outcome before closing a reservation.
+
+### Executing independently accepted research without another research run
+
+A graph invocation may explicitly supply `reviewed_research` containing the original
+research `run_key`, result/reference/review/thesis SHA-256 fingerprints, and the
+current `execution_config_sha256`. Its execution run key must be distinct. This
+branch verifies the original completed durable journal, settled accounting and
+independently accepted publication, without starting a model or republishing a
+thesis. Historical-only revision scopes are not executable acceptance.
+
+The original research configuration remains provenance for its completed work;
+current execution configuration independently binds order limits. The normal graph
+risk and paper-execution nodes still run. At execution the accepted result is
+revalidated under the account lock and used by existing news, SEC, freshness,
+normalization, critique, quote, cash and risk gates. One accepted decision can be
+claimed by only one execution identity. This does not authorize a trade, enable the
+listener, or establish unattended readiness; new evidence or stale acceptance
+requires another explicitly bounded review instead of an automatic paid retry.
+The original current-refresh delta cutoff and every reused specialist timestamp
+also remain freshness limits; a newer final decision never renews them. The existing
+execution news/SEC check still starts at the result's retained `evidence.fetched_at`,
+which can predate the refresh when inherited sources are older. Such new evidence
+can therefore block execution even after acceptance; this path does not suppress
+that conservative refusal or claim that acceptance guarantees a tradable order.
