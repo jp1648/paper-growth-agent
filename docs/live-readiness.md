@@ -6957,3 +6957,75 @@ open broker orders, $99,655.93 cash and the original one AAPL share. All 84 prio
 raw spending rows are unchanged; the sole new row is the known $3.402400 settlement.
 Funding and historical orders are preserved. Final proof is
 `state/current-refresh-replacement-close-20261201/independent-postrestore-review.json`.
+
+
+## December 1 valuation tail — activity timeout, known accounting
+
+The one authorized `held-aapl-valuation-tail-20261201-1` attempt reused the
+completed business and catalyst prerequisites with their original provenance.
+Acquisition and import completed, but valuation did not produce a stage receipt.
+Temporal event 23 records **StartToClose activity timeout at 15:12:00.949851 UTC**.
+This is the 30-minute activity boundary, not proof that the overall 3,600-second
+research allowance was exhausted. Exact execution cancellation is confirmed with
+zero pending activities. There is no independently accepted current valuation,
+adversarial review, final decision or paper-cycle result.
+
+The final bounded journal inventory contains 43 completed operations, 12 provider
+dispatches and 12 saved responses, with no pending operation. Response timestamps
+sum to approximately 95 seconds of provider processing intervals; that measure
+excludes transport and local work and cannot explain the entire elapsed duration.
+The original $14.39 reservation and saved artifacts remain in audit history. Its
+original start was 14:39:50.622123 UTC, with expiry at 15:39:50.622123 UTC. After
+expiry, immutable accounting settled **$5.321385** in known local estimated usage
+at 15:40:11 UTC, with no unknown charge. The opening attempts now total
+**$10.896745** on that estimated basis; these are not provider billing statements.
+The result remains aborted and unaccepted despite known accounting.
+
+A separately reviewed, isolated read-only profile of the actual continuation
+measured 51.86 seconds for its initial check and approximately 10.50 seconds for
+repeated checks. It used two CPUs; these figures are diagnostic rather than a production
+latency guarantee. Serialization,
+recursive provenance verification and journal checks remain substantial work.
+The profile makes no provider calls or ledger writes and does not certify complete
+research feasibility or attribute every second of the failed run.
+
+Before the deployment below, ordinary configuration restoration completed on
+source `44c731e` / image `2c650aa9…`, with the original pause preserved. The versioned
+accounting wrapper uses the actual profiler stop receipt and fresh stopped-state
+checks; it does not manufacture a second worker-stop receipt. The cleanup suite
+passes 46 offline tests. Independent checks at 15:43:44–15:43:58 UTC verify all 85 previous raw spending
+rows unchanged and the sole new row settled at $5.321385. There are no active
+workflows or open broker orders; cash is $99,655.93 and the original one AAPL share
+remains. The worker retains its 2 GiB limit. No automatic paid
+retry or paper trade is authorized by these mechanical results.
+
+Private evidence: `state/valuation-tail-close-20261201/blocked-history.json`,
+`pre-cancel-operations.json`, `reservation-scalars.json`, `cancel-confirmation.json`,
+`preclose-host.json`, `accounting-invocation.json`,
+`independent-postrestore-review.json`, and
+`state/valuation-tail-profile-20261201/result-attempt2.json`.
+
+
+### Accepted-result execution release — deployed but not activated
+
+`9771eee` / image `a90f6264…` is deployed after independent review. The exact
+committed build passed 2,072 tests (two skipped), both CI pipelines, and release
+checks. All 58 built source modules match that commit; the discarded hash-memo
+experiment was not included. The release adds a distinct accepted-research
+reference path and a zero-model execution funding check while retaining the
+normal owner, pause, cash, data, risk, order and reconciliation gates. It does not
+make failed or unreviewed research executable.
+
+Independent checks at 15:50:27–15:50:35 UTC confirm both containers on the exact
+image and source, ordinary `fada4d29…` configuration, the original pause and 2 GiB
+worker limit. Deployment stopped the worker cleanly with exit 0. All 86 raw
+spending rows, funding, original experiment and historical orders are unchanged.
+There are no active workflows or open broker orders; cash remains $99,655.93 and
+the account holds one AAPL share. No paper activation, new research or order was
+performed by this deployment. Evidence:
+`state/accepted-execution-final-release-20261201/independent-operational-review.json`.
+
+A separate local checkpoint-copy measurement (approximately 0.13 seconds to copy
+and 0.002 seconds to encode) is not a full-run timing proof. The next performance
+repair still needs evidence of complete-path feasibility, independent review and
+its own release checks before any separately authorized paid attempt.

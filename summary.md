@@ -17,6 +17,22 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+December 1 follow-up: the prerequisite-reusing valuation tail stopped at its
+30-minute valuation activity timeout. Exact cancellation is confirmed with zero
+pending activities; no completed valuation, critique or decision resulted. Expiry accounting settled $5.321385 in known local estimated usage, with no
+unknown charge; the opening attempts now total $10.896745. Trading is paused;
+ordinary limits and both services are restored. Fresh independent checks confirm
+all 85 prior spending rows preserved, 86 known settled rows, $99,655.93 cash,
+one AAPL share and no open orders or active workflows.
+An isolated read-only profile measured 51.86 seconds for the initial continuation
+check and about 10.50 seconds for repeated checks. This identifies overhead but
+does not attribute the entire failed run's elapsed time. See the latest readiness
+entry; no further paid retry or paper execution has occurred.
+The accepted-result execution path is now deployed as `9771eee` / image
+`a90f6264…`, with 2,072 tests passing and both CI pipelines green. It permits
+reviewed results to use the normal paper safety gates without another research
+call; it remains unused because current investment acceptance is incomplete.
+
 December 1: the replacement attempt ran once and stopped during valuation when
 its bounded authority expired at 05:35 UTC. Business and catalyst reports completed;
 there is no accepted current valuation, critique or final decision. Exact workflow
