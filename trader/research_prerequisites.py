@@ -56,6 +56,7 @@ def export_prerequisite_bundle(root, reference, store):
     _require(descriptor.get("mode") == "current_refresh", "Tail requires a canceled current refresh")
     ancestor = json.loads(_read(run_directory(root, reference["run_key"]) / "continuation.json"))
     _require(ancestor.get("schema") == SCHEMA, "Tail cannot chain another prerequisite tail")
+    _require("refresh_after_prerequisites" not in ancestor, "A refresh bridge cannot have descendants")
     historical_inputs(ancestor)  # Existing bounded refresh ancestry; no extra repeat.
     validate_parent_state(store, root, ancestor)
     _require(

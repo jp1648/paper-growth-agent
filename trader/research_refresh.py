@@ -30,8 +30,10 @@ def export_refresh_bundle(root, reference, store, delta):
         root, reference, store, allow_continuation=True, allow_completed=not canceled
     )
     descriptor = core["manifest"]["context"].get("continuation", {})
+    bridge = canceled and descriptor.get("mode") == "refresh_prerequisites"
     _require(
-        descriptor.get("mode") == ("current_refresh" if canceled else "reviewed_synthesis"),
+        descriptor.get("mode")
+        in ({"current_refresh", "refresh_prerequisites"} if canceled else {"reviewed_synthesis"}),
         "Refresh requires completed synthesis or canceled refresh provenance",
     )
     ancestor = json.loads(_read(run_directory(root, reference["run_key"]) / "continuation.json"))
@@ -40,7 +42,21 @@ def export_refresh_bundle(root, reference, store, delta):
         descriptor["bundle_sha256"] == fingerprint(ancestor) and descriptor["parent"] == ancestor["parent"],
         "Refresh ancestor differs",
     )
-    if canceled:
+    if bridge:
+        from .research_prerequisites import validate_prerequisites
+
+        _require("refresh_prerequisites" in ancestor, "Exact prerequisite tail input required")
+        validate_prerequisites(ancestor)
+        _require(
+            "refresh_after_prerequisites" not in ancestor["ancestor_bundle"],
+            "A refresh bridge cannot have descendants",
+        )
+        core["refresh_after_prerequisites"] = {
+            "parent": copy.deepcopy(reference),
+            "prerequisite_bundle_sha256": fingerprint(ancestor),
+        }
+    elif canceled:
+        _require("refresh_after_prerequisites" not in ancestor, "A refresh bridge cannot have descendants")
         _require(
             ancestor.get("schema") == SCHEMA
             and _historical_inputs(ancestor)[1] < MAX_CANCELED_REFRESH_PARENTS,
@@ -62,15 +78,48 @@ def export_refresh_bundle(root, reference, store, delta):
     return core
 
 
-def _historical_inputs(bundle):
+def _historical_inputs(bundle, *, verify=True):
     from .research_continuation import _require
 
     seen = set()
     repeats = 0
+    bridge_seen = False
     while True:
         identity = bundle["parent"]["run_key"]
         _require(identity not in seen, "Repeated refresh ancestor identity")
         seen.add(identity)
+        if "refresh_after_prerequisites" in bundle:
+            _require(not bridge_seen and repeats == 0, "Refresh bridge must be unique and top-level")
+            bridge_seen = True
+            ancestor = bundle["ancestor_bundle"]
+            marker = bundle["refresh_after_prerequisites"]
+            _require(
+                "repeat_of" not in bundle
+                and "completion" not in bundle
+                and bundle["terminal"] == {"reference": bundle["parent"], "status": "canceled"}
+                and "refresh_prerequisites" in ancestor
+                and set(marker) == {"parent", "prerequisite_bundle_sha256"}
+                and marker["parent"] == bundle["parent"]
+                and bundle["manifest"]["context"].get("continuation")
+                == {
+                    "mode": "refresh_prerequisites",
+                    "parent": ancestor["parent"],
+                    "bundle_sha256": marker["prerequisite_bundle_sha256"],
+                },
+                "Invalid canceled prerequisite bridge",
+            )
+            prerequisite_id = ancestor["parent"]["run_key"]
+            _require(prerequisite_id not in seen, "Repeated prerequisite ancestor identity")
+            seen.add(prerequisite_id)
+            if verify:
+                from .research_prerequisites import validate_prerequisites
+
+                _require(
+                    marker["prerequisite_bundle_sha256"] == fingerprint(ancestor), "Bridge input hash differs"
+                )
+                validate_prerequisites(ancestor)
+            bundle = ancestor["ancestor_bundle"]
+            continue
         if "repeat_of" not in bundle:
             _require("completion" in bundle, "Completed historical source required")
             return bundle, repeats
@@ -86,7 +135,11 @@ def _historical_inputs(bundle):
             == {
                 "mode": "current_refresh",
                 "parent": ancestor["parent"],
-                "bundle_sha256": fingerprint(ancestor),
+                "bundle_sha256": (
+                    fingerprint(ancestor)
+                    if verify
+                    else bundle["manifest"]["context"]["continuation"]["bundle_sha256"]
+                ),
             },
             "Invalid canceled refresh repeat lineage",
         )
@@ -106,11 +159,8 @@ def validate_current_refresh(bundle, context, cfg, current, current_snapshot):
     parent = bundle["manifest"]["context"]
     delta = bundle["evidence_delta"]
     start, end = dt(delta["since"]), dt(delta["as_of"])
-    historical = bundle
-    for _ in range(MAX_CANCELED_REFRESH_PARENTS):
-        if "repeat_of" not in historical:
-            break
-        historical = historical["ancestor_bundle"]
+    # Full static validation precedes this path, or exact-byte activity reuse proves it.
+    historical = _historical_inputs(bundle, verify=False)[0]
     cutoff = dt(historical["completion"]["result"]["evidence"]["fetched_at"])
     _require(
         start <= cutoff <= end <= dt(context["current_timestamp"]) <= current
@@ -316,7 +366,7 @@ def import_refresh(desk, bundle):
                         "historical_input_bundle_sha256": fingerprint(historical),
                         "canceled_partial_reports_reused": False,
                     }
-                    if "repeat_of" in bundle
+                    if "repeat_of" in bundle or "refresh_after_prerequisites" in bundle
                     else {}
                 ),
                 "status": "historical_inputs_only_fresh_reports_required",

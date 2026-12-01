@@ -104,7 +104,11 @@ def cancel_fixture(case, *, spend_key="refresh-spend", cost="0.212275"):
     )
     for kind in ("research_workflow", "research_workflow_submission"):
         store.put(context["run_key"], reference, kind)
-    delta = copy.deepcopy(historical["evidence_delta"])
+    delta = copy.deepcopy(
+        historical["evidence_delta"]
+        if "evidence_delta" in historical
+        else historical["ancestor_bundle"]["evidence_delta"]
+    )
     delta["as_of"] = now().isoformat()
     return store, root, cfg, historical, reference, delta
 

@@ -325,3 +325,14 @@ claims, funding, pause and expiry checks. No mutable bundle tree or file metadat
 is cached. Failures clear the proof. Other continuation modes retain full semantic
 validation on every use. Local bundle-only timing is not an end-to-end latency or
 completion guarantee.
+
+A canceled, known-settled prerequisite tail may supply one explicit
+`refresh_after_prerequisites` bridge into current-refresh research. The bridge
+preserves the immediate tail, its original input bundle, every consumed claim and
+all ancestor costs. It selects only the original completed historical inputs;
+failed-tail reports and calculations remain audit evidence. A new dated evidence
+delta and all five fresh research roles are required. The two-canceled-refresh
+limit below the bridge and the eight-parent identity limit do not increase.
+Another bridge, canceled-refresh repeat above a bridge, or prerequisite tail from
+a bridge is refused. Export is not admission: the exact new child still needs its
+own bounded authorization and atomic claim; no automatic retry is granted.

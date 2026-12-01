@@ -197,6 +197,7 @@ def test_each_dynamic_expiry_independently_blocks_reuse(monkeypatch, tmp_path, e
         "runtime_control": {"account_id": "a"},
     }
     ancestor = {
+        "parent": {"run_key": "historical"},
         "manifest": {"context": context},
         "evidence_delta": {"since": old, "as_of": old if expired == "delta" else stamp},
         "completion": {"result": {"evidence": {"fetched_at": old}}},

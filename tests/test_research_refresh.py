@@ -21,7 +21,7 @@ from trader.research_continuation import (
     validate_parent_state,
 )
 from trader.research_manifest import run_directory, runtime_fingerprint
-from trader.research_refresh import export_refresh_bundle
+from trader.research_refresh import export_refresh_bundle, historical_inputs
 from trader.research_stages import ResearchStages
 from trader.research_team import Budget, ResearchDesk
 
@@ -190,7 +190,8 @@ def test_actual_stages_replay_without_duplicate_models_and_keep_flags(refresh, m
         "expires_at": (now() + timedelta(hours=1)).isoformat(),
     }
     store.put(ctx["run_key"], authority, "research_continuation_authorization")
-    decision = copy.deepcopy(b["completion"]["result"]["decision"])
+    historical = historical_inputs(b)
+    decision = copy.deepcopy(historical["completion"]["result"]["decision"])
 
     class PoolAwareModel(TeamModel):
         def _generate(self, messages, **kwargs):
@@ -239,6 +240,8 @@ def test_actual_stages_replay_without_duplicate_models_and_keep_flags(refresh, m
     ]:
         req = {"run_key": ctx["run_key"], "manifest_hash": engine.manifest_hash, "stage": stage}
         result = engine(req)
+        if stage == "refresh_import":
+            assert result["next_stage"] == "business"
         calls = list(model.calls)
         assert engine(req) == result
         assert model.calls == calls
@@ -246,7 +249,7 @@ def test_actual_stages_replay_without_duplicate_models_and_keep_flags(refresh, m
     output = store.get(ctx["run_key"], "research_result")
     assert output["reused_reports"] == []
     assert all(
-        output["team_report_times"][role] > b["snapshot"]["desk"]["report_times"][role]
+        output["team_report_times"][role] > historical["snapshot"]["desk"]["report_times"][role]
         for role in output["team_reports"]
     )
     assert output["critique"]["unresolved_material_gaps"] is True
