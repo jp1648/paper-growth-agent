@@ -6911,3 +6911,49 @@ Targeted page reads preserve access to every original calculation. The $17.80
 run cap, 128 tools and 1,200-second deadline remain unchanged. This is not proof
 of complete research or unlimited reading. Exact config,
 funding and admission reviews are required before paid dispatch.
+
+## December 1 replacement outcome — authority expired during valuation
+
+The unused logical run `held-aapl-current-refresh-replacement-20261130-1` was
+admitted once on December 1 under the reviewed $17.80 cap and 500 KB context
+configuration. Acquisition, historical import, business and catalysts completed.
+At 05:35:18 UTC, valuation stopped with `StageConfigurationError`: continuation
+lacked matching unexpired bounded authority. The exact cause is authority expiry,
+not a proven memory failure or cumulative-budget timeout. Worker OOM counters
+remained zero. No valuation, adversarial review, final decision, current-thesis
+publication or paper-cycle acceptance resulted.
+
+Exact Temporal cancellation is confirmed with zero pending activities. Production
+accounting settled **$3.402400** in known local estimated API usage, with no unknown
+charge. The three opening attempts total **$5.575360** on this estimated basis;
+these are not provider billing statements. The original experiment, earlier
+charges, evidence and pause remain preserved. No automatic paid retry is allowed.
+The conditional $20 paper-cycle authority is unused and cannot run without accepted
+current research and fresh operating checks.
+
+Independent diagnosis found a planning gap: context and cost probes did not prove
+execution-time feasibility. The last saved prerequisite checkpoint had consumed
+1,152.906 of 1,200 cumulative research seconds, leaving about 47 seconds before
+valuation, critique and lead completion. That checkpoint is not a wall-clock
+cancellation deadline; stage setup and already-admitted calls have separate timing.
+A future plan must substantiate both remaining cumulative execution time and wall
+time through the authority deadline. Merely extending an expiry or increasing a
+spending cap does not establish feasibility. Current fresh reports deliberately
+exclude inherited historical reports from current acceptance, so reuse must retain
+source freshness, review and provenance rather than relabeling old conclusions.
+
+Private evidence: `state/current-refresh-replacement-20261201/independent-failure-chain.json`,
+`independent-budget-scalars.json`, and
+`state/current-refresh-replacement-close-20261201/accounting-invocation.json`.
+
+Ordinary restoration succeeded through the independently reviewed lifecycle. Both
+services run image `07739a09…` with ordinary configuration hash `fada4d29…`; the
+original pause is retained. The worker exited cleanly during maintenance. The
+cleanup/restart controls passed 41 focused offline tests. This does not change
+investment acceptance or authorize another paid attempt.
+
+Independent final checks at 05:43:44–05:43:50 UTC confirm no active workflows or
+open broker orders, $99,655.93 cash and the original one AAPL share. All 84 prior
+raw spending rows are unchanged; the sole new row is the known $3.402400 settlement.
+Funding and historical orders are preserved. Final proof is
+`state/current-refresh-replacement-close-20261201/independent-postrestore-review.json`.
