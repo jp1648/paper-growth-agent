@@ -364,7 +364,7 @@ def calculation_index(originals, projected, reports, historical_ids):
 
 def project_refresh_context(context):
     """Disclose omission of superseded prompts, retaining evidence and original gaps."""
-    if context.get("continuation", {}).get("mode") != "current_refresh":
+    if context.get("continuation", {}).get("mode") not in {"current_refresh", "refresh_prerequisites"}:
         return context
     if "refresh_context_projection" in context:
         return context

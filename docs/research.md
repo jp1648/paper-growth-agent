@@ -249,3 +249,28 @@ the parent cost is retained once, not reset or charged again.
 This route produces research only. Independent investment acceptance and all
 paper execution gates remain separate; importing calculations or completing a
 workflow never unpauses trading or authorizes an order.
+
+### Fresh prerequisites after an interrupted refresh
+
+`refresh_prerequisites` is a bounded extension of ordinary prerequisite import.
+It accepts only a canceled, fully accounted `current_refresh` parent whose business
+and catalyst stages completed. Exact stage receipts, report timestamps, citation
+sources, dependency hashes, the original evidence delta and ancestor claims are
+retained and revalidated. It cannot extend another prerequisite tail or bypass the
+full-refresh repetition limit. Valuation, adversarial review and the lead run anew;
+original review-gap flags remain. The historical calculation index remains usable,
+with original records available for targeted reads. This is research reuse, not
+investment acceptance or permission to trade.
+
+New continuation admission requires authority lasting beyond the configured
+cumulative research allowance plus five minutes for stage transitions. This check
+runs before consuming a new parent claim; replay does not restart that allowance.
+Expiry is still checked before subsequent dispatches. The margin is a minimum
+admission safeguard, not proof that an unmeasured research plan will finish.
+Supervised configurations may allow up to 3,600 cumulative seconds; the default
+remains 600 seconds, and all dollar, tool, model and evidence limits still apply.
+New Temporal histories use a versioned 30-minute per-activity timeout; older
+histories replay their original 15-minute timeout. This activity limit applies to
+all new workflows and does not increase their cumulative research budget or enable
+automatic retries. An already admitted HTTP call may finish after a boundary;
+terminal accounting must confirm its outcome before closing a reservation.

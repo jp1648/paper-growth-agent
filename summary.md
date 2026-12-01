@@ -25,9 +25,10 @@ settled with no unknown charge. No paper cycle or order was submitted. Trading
 remains paused; ordinary limits and both services are restored. See the latest
 readiness entry for the time-plan gap.
 
-The approved $17.80 replacement was not admitted before the November 30 21:00 UTC
+Earlier, on November 30, the approved $17.80 replacement was not admitted before 21:00 UTC
 window expired. The reviewed fix is deployed as `9c8ef07`; 2,015 offline tests and
-both CI pipelines passed. No new funding, research or paper cycle was started.
+both CI pipelines passed. No new funding, research or paper cycle was started in
+that expired November 30 window.
 Trading remains paused; ordinary configuration restoration is verified.
 
 November 30 supervised repeat: **canceled after a business activity timeout; paper

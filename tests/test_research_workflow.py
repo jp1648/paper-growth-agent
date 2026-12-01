@@ -292,6 +292,7 @@ def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch,
         async def execute(name, request, **options):
             calls.append(request["stage"])
             assert options["retry_policy"].maximum_attempts == attempts
+            assert options["start_to_close_timeout"].total_seconds() == (1800 if patched else 900)
             if len(calls) == 1:
                 timeout = TimeoutError(
                     "stage timeout", type=TimeoutType.START_TO_CLOSE, last_heartbeat_details=[]
@@ -338,7 +339,8 @@ def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch,
     asyncio.run(exercise())
 
 
-def test_pre_patch_history_replays_without_changing_retry_policy(monkeypatch):
+@pytest.mark.parametrize("single_attempt", [False, True])
+def test_pre_patch_history_replays_without_changing_retry_policy(monkeypatch, single_attempt):
     from temporalio.worker import UnsandboxedWorkflowRunner
 
     import trader.research_workflow as module
@@ -351,7 +353,11 @@ def test_pre_patch_history_replays_without_changing_retry_policy(monkeypatch):
             activity = ResearchActivities(handler)
             # Generate the exact pre-patch command sequence: no marker, original three attempts.
             with monkeypatch.context() as patch:
-                patch.setattr(module.workflow, "patched", lambda _: False)
+                patch.setattr(
+                    module.workflow,
+                    "patched",
+                    lambda name: single_attempt and name == module.SINGLE_ATTEMPT_PATCH,
+                )
                 async with Worker(
                     env.client,
                     task_queue="legacy-retry-history",

@@ -114,3 +114,42 @@ def test_second_child_cannot_consume_parent_or_reprice_claim(tmp_path, monkeypat
     with pytest.raises(ValueError, match="another child"):
         check_continuation(cfg, store, root, context)
     store.db.close()
+
+
+def test_short_authority_refuses_before_claim_or_paid_reservation(tmp_path, monkeypatch):
+    cfg, store, root, context, approval, _ = setup(tmp_path, monkeypatch)
+    current = now()
+    monkeypatch.setattr("trader.research_continuation_authority.now", lambda: current)
+    approval["expires_at"] = (current + timedelta(seconds=cfg.research_max_seconds + 300)).isoformat()
+    store.put(context["run_key"], approval, "research_continuation_authorization")
+    with pytest.raises(ValueError, match="full run and transition"):
+        check_continuation(cfg, store, root, context, consume=True)
+    assert store.get("parent", "research_continuation_consumed") is None
+    assert store.db.execute("SELECT count(*) FROM documents WHERE kind='research_spend'").fetchone()[0] == 0
+    store.db.close()
+
+
+def test_consumed_authority_does_not_restart_full_time_requirement(tmp_path, monkeypatch):
+    cfg, store, root, context, approval, bundle = setup(tmp_path, monkeypatch)
+    check_continuation(cfg, store, root, context, consume=True)
+    from trader.models import dt
+
+    monkeypatch.setattr(
+        "trader.research_continuation_authority.now",
+        lambda: dt(approval["expires_at"]) - timedelta(seconds=1),
+    )
+    assert check_continuation(cfg, store, root, context, consume=True) == bundle
+    assert check_continuation(cfg, store, root, context) == bundle
+    monkeypatch.setattr("trader.research_continuation_authority.now", lambda: dt(approval["expires_at"]))
+    with pytest.raises(ValueError, match="unexpired"):
+        check_continuation(cfg, store, root, context)
+    store.db.close()
+
+
+def test_longer_supervised_time_is_bounded_and_default_unchanged():
+    from pydantic import ValidationError
+
+    assert Settings().research_max_seconds == 600
+    assert Settings(research_max_seconds=3600).research_max_seconds == 3600
+    with pytest.raises(ValidationError):
+        Settings(research_max_seconds=3601)

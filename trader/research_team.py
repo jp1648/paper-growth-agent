@@ -3062,7 +3062,7 @@ class ResearchDesk:
                     "same_as": "normalization_bridge.historical_provenance",
                     "note": f"Context projection only; read_source({identifier}) returns the full saved calculation.",
                 }
-        if self.context.get("continuation", {}).get("mode") == "current_refresh":
+        if self.context.get("continuation", {}).get("mode") in {"current_refresh", "refresh_prerequisites"}:
             from .research_refresh import calculation_index
 
             return calculation_index(

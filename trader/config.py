@@ -66,7 +66,7 @@ class Settings(Model):
     ] = Field(default_factory=dict)
     research_max_model_calls: int = Field(default=24, ge=5, le=100)
     research_max_tool_calls: int = Field(default=48, ge=4, le=200)
-    research_max_seconds: int = Field(default=600, ge=30, le=1800)
+    research_max_seconds: int = Field(default=600, ge=30, le=3600)
     research_max_input_bytes: int = Field(default=180000, ge=10000, le=500000)
     research_max_output_tokens: int = Field(default=3000, ge=256, le=12000)
     research_max_cost_usd: Decimal = Field(default=Decimal(20), gt=0, le=100)

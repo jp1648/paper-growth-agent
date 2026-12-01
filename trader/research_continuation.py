@@ -324,6 +324,12 @@ def _export_parent_bundle(root, reference, store, *, allow_continuation, allow_c
 
 def validate_parent_state(store, root, bundle):
     """Revalidate authoritative originals, including every journal table, without mutation."""
+    if "refresh_prerequisites" in bundle:
+        from .research_prerequisites import export_prerequisite_bundle
+
+        actual = export_prerequisite_bundle(root, bundle["parent"], store)
+        _require(fingerprint(actual) == fingerprint(bundle), "Prerequisite parent artifacts changed")
+        return
     if bundle.get("schema") == "research-current-refresh-v1":
         from .research_refresh import export_refresh_bundle
 
@@ -366,6 +372,7 @@ def validate_bundle(
             current_snapshot=current_snapshot,
         )
     synthesis = bundle.get("schema") == SYNTHESIS_SCHEMA
+    prerequisites = "refresh_prerequisites" in bundle
     _require(
         bundle.get("schema") in {SCHEMA, SYNTHESIS_SCHEMA} and fingerprint(bundle) == expected_sha256,
         "Continuation bundle hash differs",
@@ -386,6 +393,11 @@ def validate_bundle(
                 *(("reconciliation",) if "reconciliation" in bundle else ()),
                 *(("completion",) if "completion" in bundle else ()),
                 *(("revision",) if "revision" in bundle else ()),
+                *(
+                    ("refresh_prerequisites", "ancestor_bundle", "ancestor_claim", "ancestor_authorization")
+                    if prerequisites
+                    else ()
+                ),
                 *(
                     (
                         "ancestor_bundle",
@@ -411,7 +423,13 @@ def validate_bundle(
         == {
             "parent": bundle["parent"],
             "bundle_sha256": expected_sha256,
-            **({"mode": "reviewed_synthesis"} if synthesis else {}),
+            **(
+                {"mode": "reviewed_synthesis"}
+                if synthesis
+                else {"mode": "refresh_prerequisites"}
+                if prerequisites
+                else {}
+            ),
             **({"revision_of": bundle["parent"]} if "revision" in bundle else {}),
         },
         "Continuation descriptor differs",
@@ -419,7 +437,7 @@ def validate_bundle(
     _require(
         child_context.get("run_key")
         and child_context["run_key"] != parent["run_key"]
-        and (synthesis or not parent.get("continuation")),
+        and (synthesis or prerequisites or not parent.get("continuation")),
         "New nonchained child identity required",
     )
     _require(
@@ -494,6 +512,10 @@ def validate_bundle(
         for field in ("published_at", "retrieved_at"):
             if source.get(field):
                 _require(dt(source[field]) <= dt(bundle["receipt"]["closed_at"]), "Future inherited source")
+    if prerequisites:
+        from .research_prerequisites import validate_prerequisites
+
+        validate_prerequisites(bundle, child_context, cfg, current, current_snapshot)
     if synthesis:
         _validate_synthesis_artifacts(bundle, current)
         if "revision" in bundle:
@@ -541,7 +563,7 @@ def import_into_desk(desk, bundle):
         for field in ("sources", "companies", "documents", "texts", "unavailable_documents"):
             setattr(desk, field, copy.deepcopy(data[field]))
         desk.verify_calculations(data["calculations"])
-        if bundle.get("schema") == SYNTHESIS_SCHEMA:
+        if bundle.get("schema") == SYNTHESIS_SCHEMA or "refresh_prerequisites" in bundle:
             desk.restore_arithmetic(
                 [
                     {"event": kind, "result": copy.deepcopy(value)}
@@ -581,6 +603,10 @@ def import_into_desk(desk, bundle):
                 "instruction": "Complete valuation from inherited original evidence/calculations; fresh critique and final decision remain mandatory. Prior valuations and critiques are not current reports or investment approval.",
             }
         }
+        if "refresh_prerequisites" in bundle:
+            from .research_prerequisites import imported_lineage
+
+            desk.continuation["parent_lineage"].update(imported_lineage(bundle))
         if bundle.get("schema") == SYNTHESIS_SCHEMA:
             desk.continuation["reviewed_synthesis"] = {
                 "addendum": copy.deepcopy(bundle["analytical_addendum"]),
@@ -615,7 +641,10 @@ def import_into_desk(desk, bundle):
 def accounted_ancestry_cost(bundle):
     """Call only after complete bundle and authoritative parent validation."""
     cost = dec(bundle["spend"]["body"]["usd"])
-    if bundle.get("schema") in {SYNTHESIS_SCHEMA, "research-current-refresh-v1"}:
+    if (
+        bundle.get("schema") in {SYNTHESIS_SCHEMA, "research-current-refresh-v1"}
+        or "refresh_prerequisites" in bundle
+    ):
         cost += accounted_ancestry_cost(bundle["ancestor_bundle"])
     return cost
 

@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import stat
+from datetime import timedelta
 from pathlib import Path
 
 from .models import dec, dt, dumps, now
@@ -20,7 +21,10 @@ def validate_descriptor(value):
             {"parent", "bundle_sha256", "mode"},
             {"parent", "bundle_sha256", "mode", "revision_of"},
         )
-        or ("mode" in value and value["mode"] not in {"reviewed_synthesis", "current_refresh"})
+        or (
+            "mode" in value
+            and value["mode"] not in {"reviewed_synthesis", "current_refresh", "refresh_prerequisites"}
+        )
         or (
             "revision_of" in value
             and (value.get("mode") != "reviewed_synthesis" or value["revision_of"] != value["parent"])
@@ -115,6 +119,9 @@ def check_continuation(cfg, store, root, context, *, consume=False, parent_verif
     if existing is not None and existing.get("claim") != claim:
         raise ValueError("Parent continuation authority already belongs to another child")
     if consume and existing is None:
+        # Reserve wall time for stage transitions as well as the cumulative run budget.
+        if now() + timedelta(seconds=cfg.research_max_seconds + 300) >= dt(approval["expires_at"]):
+            raise ValueError("Continuation authority cannot cover the full run and transition allowance")
         record = {"claim": claim, "consumed_at": now().isoformat()}
         with store.db:
             try:
