@@ -355,6 +355,57 @@ def validate_parent_state(store, root, bundle):
     )
 
 
+def validate_current_bundle(bundle, child_context, cfg, current, current_snapshot):
+    """Current predicates shared by full validation and exact-byte activity reuse."""
+    parent = bundle["manifest"]["context"]
+    synthesis = bundle.get("schema") == SYNTHESIS_SCHEMA
+    data = bundle["snapshot"]["desk"]
+    _require(
+        dt(parent["current_timestamp"]) <= dt(child_context["current_timestamp"]) <= current,
+        "Continuation timestamp differs",
+    )
+    if current_snapshot is not None:
+        prior_snapshot = parent["portfolio"].get("snapshot")
+        _require(
+            isinstance(prior_snapshot, dict) and isinstance(current_snapshot, dict), "Broker snapshot missing"
+        )
+        prior_account, live_account = prior_snapshot["account"], current_snapshot["account"]
+        account_id = parent["runtime_control"].get("account_id")
+        _require(
+            account_id and prior_account.get("id") == live_account.get("id") == account_id,
+            "Broker account differs",
+        )
+        _require(dec(prior_account["cash"]) == dec(live_account["cash"]), "Broker cash differs")
+
+        def holdings(snapshot):
+            positions = snapshot["positions"]
+            values = [(p["symbol"], dec(p["qty"])) for p in positions]
+            _require(len({symbol for symbol, _ in values}) == len(values), "Duplicate broker position")
+            return sorted(values)
+
+        _require(holdings(prior_snapshot) == holdings(current_snapshot), "Broker positions differ")
+        orders = current_snapshot.get("orders", [])
+        _require(
+            isinstance(orders, list)
+            and all(isinstance(order, dict) and order.get("status") in TERMINAL for order in orders),
+            "Open or malformed broker orders block continuation",
+        )
+    _require(
+        timedelta(0)
+        <= current - dt(bundle["receipt"]["closed_at"])
+        < timedelta(hours=cfg.research_cache_hours),
+        "Parent continuation expired",
+    )
+    for role in ALL_REPORTS if synthesis else REUSED:
+        _require(role in data["reports"] and role in data["report_times"], "Reusable prerequisite missing")
+        _require(
+            timedelta(0)
+            <= current - dt(data["report_times"][role])
+            < timedelta(hours=cfg.research_cache_hours),
+            "Reusable prerequisite stale or future",
+        )
+
+
 def validate_bundle(
     bundle, child_context, expected_sha256, *, experiment_id, cfg, current=None, current_snapshot=None
 ):
@@ -453,48 +504,13 @@ def validate_bundle(
             child_context.get(field) == parent.get(field) and isinstance(parent.get(field), dict),
             "Continuation " + field + " differs",
         )
-    _require(
-        dt(parent["current_timestamp"]) <= dt(child_context["current_timestamp"]) <= current,
-        "Continuation timestamp differs",
-    )
-    if current_snapshot is not None:
-        prior_snapshot = parent["portfolio"].get("snapshot")
-        _require(
-            isinstance(prior_snapshot, dict) and isinstance(current_snapshot, dict), "Broker snapshot missing"
-        )
-        prior_account, live_account = prior_snapshot["account"], current_snapshot["account"]
-        account_id = parent["runtime_control"].get("account_id")
-        _require(
-            account_id and prior_account.get("id") == live_account.get("id") == account_id,
-            "Broker account differs",
-        )
-        _require(dec(prior_account["cash"]) == dec(live_account["cash"]), "Broker cash differs")
-
-        def holdings(snapshot):
-            positions = snapshot["positions"]
-            values = [(p["symbol"], dec(p["qty"])) for p in positions]
-            _require(len({symbol for symbol, _ in values}) == len(values), "Duplicate broker position")
-            return sorted(values)
-
-        _require(holdings(prior_snapshot) == holdings(current_snapshot), "Broker positions differ")
-        orders = current_snapshot.get("orders", [])
-        _require(
-            isinstance(orders, list)
-            and all(isinstance(order, dict) and order.get("status") in TERMINAL for order in orders),
-            "Open or malformed broker orders block continuation",
-        )
+    validate_current_bundle(bundle, child_context, cfg, current, current_snapshot)
     saved = bundle["snapshot"]
     _require(
         saved.get("version") == 1
         and saved["context"]["run_key"] == parent["run_key"]
         and saved["context"]["symbol"] == parent["symbol"],
         "Parent desk identity differs",
-    )
-    _require(
-        timedelta(0)
-        <= current - dt(bundle["receipt"]["closed_at"])
-        < timedelta(hours=cfg.research_cache_hours),
-        "Parent continuation expired",
     )
     data = saved["desk"]
     _require(set(data["companies"]) == {parent["symbol"]}, "Inherited company identity differs")
@@ -525,14 +541,6 @@ def validate_bundle(
                 child_context["run_key"] not in {node["parent"]["run_key"] for node in lineage(bundle)},
                 "Revision child repeats ancestor identity",
             )
-    for role in ALL_REPORTS if synthesis else REUSED:
-        _require(role in data["reports"] and role in data["report_times"], "Reusable prerequisite missing")
-        _require(
-            timedelta(0)
-            <= current - dt(data["report_times"][role])
-            < timedelta(hours=cfg.research_cache_hours),
-            "Reusable prerequisite stale or future",
-        )
     return bundle
 
 

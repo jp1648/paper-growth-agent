@@ -117,7 +117,7 @@ def reconcile_if_stale(cfg, store):
     service.reconcile()
 
 
-def check_runtime(config_path, root, reference, *, parent_verifier=None):
+def check_runtime(config_path, root, reference, *, parent_verifier=None, bundle_validator=None):
     """Recheck authority in each model/tool thread, before recording a pending operation."""
     cfg = Settings.load(config_path)
     store = Store(cfg.database)
@@ -131,7 +131,14 @@ def check_runtime(config_path, root, reference, *, parent_verifier=None):
             if manifest["context"].get("continuation") is not None:
                 from .research_continuation_authority import check_continuation
 
-                check_continuation(cfg, store, root, manifest["context"], parent_verifier=parent_verifier)
+                check_continuation(
+                    cfg,
+                    store,
+                    root,
+                    manifest["context"],
+                    parent_verifier=parent_verifier,
+                    bundle_validator=bundle_validator,
+                )
         except (ValueError, TypeError, KeyError, OSError) as exc:
             raise StageConfigurationError("Research runtime or account controls changed") from exc
         records = store.db.execute(
@@ -146,6 +153,10 @@ def check_runtime(config_path, root, reference, *, parent_verifier=None):
             raise StageBudgetError(reason)
         # Prove the required local trace can persist before an operation becomes pending.
         emit("research_dispatch_preflight", reference, required=True, run_key=reference["run_key"])
+    except BaseException:
+        if bundle_validator is not None:
+            bundle_validator.clear()
+        raise
     finally:
         store.db.close()
 
@@ -176,9 +187,11 @@ def stage_handler(config_path, root):
             models = DeepResearchTeam(cfg, store, None).models(durable=True)
         finally:
             store.db.close()
+        from .research_bundle_validation import BundleValidator
         from .research_continuation_identity import ParentStateVerifier
 
         parent_verifier = ParentStateVerifier()
+        bundle_validator = BundleValidator()
         try:
             return ResearchStages(
                 cfg,
@@ -189,7 +202,11 @@ def stage_handler(config_path, root):
                 run_directory(root, reference["run_key"]),
                 manifest["binding"],
                 before_dispatch=lambda: check_runtime(
-                    config_path, root, reference, parent_verifier=parent_verifier
+                    config_path,
+                    root,
+                    reference,
+                    parent_verifier=parent_verifier,
+                    bundle_validator=bundle_validator,
                 ),
             )(request)
         finally:

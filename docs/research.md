@@ -315,3 +315,13 @@ spending record. The ordinary `funding_gate` and every paid-research admission
 continue to require the full configured run allowance. A controller using the
 execution check must prohibit model starts/polls and enforce an independently
 reviewed finite execution window; it is not authority for another research run.
+
+Current-refresh and prerequisite-tail activities can reuse successful static
+bundle validation within that activity. Every use rereads and hashes all bundle
+bytes and parses a fresh tree; a changed bundle, context, configuration, scope or
+root requires full validation again. The shared current-time and broker-state
+predicates still run each time, as do authoritative ancestor journal/file checks,
+claims, funding, pause and expiry checks. No mutable bundle tree or file metadata
+is cached. Failures clear the proof. Other continuation modes retain full semantic
+validation on every use. Local bundle-only timing is not an end-to-end latency or
+completion guarantee.

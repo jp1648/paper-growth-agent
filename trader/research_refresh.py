@@ -99,6 +99,58 @@ def historical_inputs(bundle):
     return _historical_inputs(bundle)[0]
 
 
+def validate_current_refresh(bundle, context, cfg, current, current_snapshot):
+    """Time and broker predicates; all static provenance is validated separately."""
+    from .research_continuation import _require
+
+    parent = bundle["manifest"]["context"]
+    delta = bundle["evidence_delta"]
+    start, end = dt(delta["since"]), dt(delta["as_of"])
+    historical = bundle
+    for _ in range(MAX_CANCELED_REFRESH_PARENTS):
+        if "repeat_of" not in historical:
+            break
+        historical = historical["ancestor_bundle"]
+    cutoff = dt(historical["completion"]["result"]["evidence"]["fetched_at"])
+    _require(
+        start <= cutoff <= end <= dt(context["current_timestamp"]) <= current
+        and timedelta(0) <= current - end < timedelta(hours=cfg.research_cache_hours),
+        "Refresh delta stale, future or incomplete interval",
+    )
+    frozen = context.get("portfolio", {}).get("snapshot")
+    _require(
+        isinstance(current_snapshot, dict) and isinstance(frozen, dict), "Refresh requires current portfolio"
+    )
+    _require(
+        current_snapshot["account"]["id"] == frozen["account"]["id"]
+        and dec(current_snapshot["account"]["cash"]) == dec(frozen["account"]["cash"])
+        and sorted((p["symbol"], dec(p["qty"])) for p in current_snapshot["positions"])
+        == sorted((p["symbol"], dec(p["qty"])) for p in frozen["positions"]),
+        "Refresh portfolio changed",
+    )
+    account = parent["runtime_control"]["account_id"]
+    _require(
+        current_snapshot["account"]["id"] == account
+        and dec(current_snapshot["account"]["cash"]).is_finite()
+        and dec(current_snapshot["account"]["cash"]) >= 0,
+        "Refresh account differs",
+    )
+    positions = current_snapshot["positions"]
+    _require(
+        len({p["symbol"] for p in positions}) == len(positions)
+        and all(dec(p["qty"]).is_finite() and dec(p["qty"]) >= 0 for p in positions),
+        "Invalid refresh holdings",
+    )
+    _require(
+        all(
+            order.get("status") in TERMINAL
+            for snapshot in (current_snapshot, frozen)
+            for order in snapshot.get("orders", [])
+        ),
+        "Open orders block refresh",
+    )
+
+
 def validate_refresh_bundle(
     bundle, context, expected, *, experiment_id, cfg, current=None, current_snapshot=None
 ):
@@ -145,12 +197,7 @@ def validate_refresh_bundle(
     )
     start, end = dt(delta["since"]), dt(delta["as_of"])
     historical = historical_inputs(bundle)
-    cutoff = dt(historical["completion"]["result"]["evidence"]["fetched_at"])
-    _require(
-        start <= cutoff <= end <= dt(context["current_timestamp"]) <= current
-        and timedelta(0) <= current - end < timedelta(hours=cfg.research_cache_hours),
-        "Refresh delta stale, future or incomplete interval",
-    )
+    validate_current_refresh(bundle, context, cfg, current, current_snapshot)
     sources = delta["sources"]
     _require(
         isinstance(sources, list) and sources and all(isinstance(s, dict) for s in sources),
@@ -221,38 +268,6 @@ def validate_refresh_bundle(
             and end - timedelta(hours=cfg.research_cache_hours) <= dt(quote["timestamp"]) <= end,
             "Quote stale or invalid",
         )
-    frozen = context.get("portfolio", {}).get("snapshot")
-    _require(
-        isinstance(current_snapshot, dict) and isinstance(frozen, dict), "Refresh requires current portfolio"
-    )
-    _require(
-        current_snapshot["account"]["id"] == frozen["account"]["id"]
-        and dec(current_snapshot["account"]["cash"]) == dec(frozen["account"]["cash"])
-        and sorted((p["symbol"], dec(p["qty"])) for p in current_snapshot["positions"])
-        == sorted((p["symbol"], dec(p["qty"])) for p in frozen["positions"]),
-        "Refresh portfolio changed",
-    )
-    account = parent["runtime_control"]["account_id"]
-    _require(
-        current_snapshot["account"]["id"] == account
-        and dec(current_snapshot["account"]["cash"]).is_finite()
-        and dec(current_snapshot["account"]["cash"]) >= 0,
-        "Refresh account differs",
-    )
-    positions = current_snapshot["positions"]
-    _require(
-        len({p["symbol"] for p in positions}) == len(positions)
-        and all(dec(p["qty"]).is_finite() and dec(p["qty"]) >= 0 for p in positions),
-        "Invalid refresh holdings",
-    )
-    _require(
-        all(
-            order.get("status") in TERMINAL
-            for snapshot in (current_snapshot, frozen)
-            for order in snapshot.get("orders", [])
-        ),
-        "Open orders block refresh",
-    )
     return bundle
 
 

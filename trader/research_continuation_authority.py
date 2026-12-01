@@ -37,7 +37,26 @@ def validate_descriptor(value):
         raise ValueError("Invalid research continuation descriptor")
 
 
-def check_continuation(cfg, store, root, context, *, consume=False, parent_verifier=None):
+def check_continuation(
+    cfg, store, root, context, *, consume=False, parent_verifier=None, bundle_validator=None
+):
+    try:
+        return _check_continuation(
+            cfg,
+            store,
+            root,
+            context,
+            consume=consume,
+            parent_verifier=parent_verifier,
+            bundle_validator=bundle_validator,
+        )
+    except BaseException:
+        if bundle_validator is not None:
+            bundle_validator.clear()
+        raise
+
+
+def _check_continuation(cfg, store, root, context, *, consume, parent_verifier, bundle_validator):
     """Verify immutable imports and current authority, including before paid dispatch."""
     from .research_continuation import accounted_ancestry_cost, validate_bundle, validate_parent_state
 
@@ -55,17 +74,30 @@ def check_continuation(cfg, store, root, context, *, consume=False, parent_verif
         raise ValueError("Continuation evidence is missing")
     if directory.is_symlink() or path.is_symlink() or stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise ValueError("Continuation evidence must be a private regular file")
-    bundle = json.loads(path.read_text())
-    if not isinstance(store.get("snapshot"), dict):
+    raw = path.read_bytes()
+    snapshot = store.get("snapshot")
+    if not isinstance(snapshot, dict):
         raise TypeError("Current reconciled portfolio is required")
-    validate_bundle(
-        bundle,
-        context,
-        descriptor["bundle_sha256"],
-        experiment_id=store.scope,
-        cfg=cfg,
-        current_snapshot=store.get("snapshot"),
-    )
+    if bundle_validator is None:
+        bundle = json.loads(raw)
+        validate_bundle(
+            bundle,
+            context,
+            descriptor["bundle_sha256"],
+            experiment_id=store.scope,
+            cfg=cfg,
+            current_snapshot=snapshot,
+        )
+    else:
+        bundle = bundle_validator.validate(
+            raw,
+            context,
+            descriptor["bundle_sha256"],
+            root=Path(root),
+            experiment_id=store.scope,
+            cfg=cfg,
+            current_snapshot=snapshot,
+        )
     if parent_verifier is None:
         validate_parent_state(store, Path(root), bundle)
     else:
