@@ -298,3 +298,12 @@ execution news/SEC check still starts at the result's retained `evidence.fetched
 which can predate the refresh when inherited sources are older. Such new evidence
 can therefore block execution even after acceptance; this path does not suppress
 that conservative refusal or claim that acceptance guarantees a tradable order.
+
+For this explicitly zero-model execution only, `execution_funding_gate` retains
+provider identity, buffer, credit/expiry, exact allocation baseline, known-settled
+spending, and nonnegative daily/credit headroom checks without requiring a fresh
+full research-run reservation. It exposes no reservation parameter and writes no
+spending record. The ordinary `funding_gate` and every paid-research admission
+continue to require the full configured run allowance. A controller using the
+execution check must prohibit model starts/polls and enforce an independently
+reviewed finite execution window; it is not authority for another research run.

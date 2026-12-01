@@ -663,3 +663,54 @@ def test_previous_day_testing_reservation_blocks_funded_ordinary_admission(alloc
         scope="global",
     )
     assert funding_gate(runner.store, runner.cfg, AT) == "explicit testing usage remains unresolved"
+
+
+def test_zero_model_execution_keeps_paid_daily_gate_and_all_spend_rows(allocated_runtime):
+    from trader.paper_dispatch import execution_funding_gate, funding_gate
+
+    runner, _, _, _, funding = allocated_runtime
+    runner.cfg.research_max_cost_usd = dec(20)
+    runner.cfg.research_daily_cost_usd = dec(20)
+    funding["allocation"]["usd"] = "30"
+    runner.store.put("confirmed", funding, "research_funding", scope="global")
+    runner.store.put(
+        "spent",
+        {"day": AT.date().isoformat(), "usd": "3.4024", "status": "settled", "unknown_total": False},
+        "research_spend",
+        scope="global",
+    )
+    before = list(runner.store.db.execute("SELECT * FROM documents ORDER BY scope,kind,key"))
+    assert funding_gate(runner.store, runner.cfg, AT) == "daily allowance cannot fund full capped run"
+    assert execution_funding_gate(runner.store, runner.cfg, AT) is None
+    assert list(runner.store.db.execute("SELECT * FROM documents ORDER BY scope,kind,key")) == before
+    with pytest.raises(TypeError):
+        execution_funding_gate(runner.store, runner.cfg, AT, reservation_key="spent")
+
+
+@pytest.mark.parametrize(
+    "fault", ["unknown", "reserved", "credit", "daily", "expiry", "baseline", "buffer", "identity"]
+)
+def test_zero_model_execution_retains_funding_integrity(allocated_runtime, fault):
+    from trader.paper_dispatch import execution_funding_gate
+
+    runner, _, _, _, funding = allocated_runtime
+    row = {"day": AT.date().isoformat(), "usd": "1", "status": "settled", "unknown_total": False}
+    if fault == "unknown":
+        row["unknown_total"] = True
+    if fault == "reserved":
+        row["status"] = "reserved"
+    if fault == "credit":
+        row["usd"] = "16"
+    if fault == "daily":
+        row["usd"] = "7"
+    if fault == "expiry":
+        funding["expires_at"] = AT.isoformat()
+    if fault == "baseline":
+        funding["allocation"]["spending_baseline"] = {"missing": "{}"}
+    if fault == "buffer":
+        funding["buffer_usd"] = "0"
+    if fault == "identity":
+        funding["allocation"]["account_id"] = "different"
+    runner.store.put("confirmed", funding, "research_funding", scope="global")
+    runner.store.put("spent", row, "research_spend", scope="global")
+    assert execution_funding_gate(runner.store, runner.cfg, AT) is not None

@@ -33,7 +33,19 @@ def funding_gate(store, cfg, current, *, reservation_key=None):
         return "malformed funding evidence or spending ledger"
 
 
-def _funding_gate(store, cfg, current, *, reservation_key=None):
+def execution_funding_gate(store, cfg, current):
+    """Credit integrity for an accepted, zero-model execution; never research admission.
+
+    Caller must prohibit research dispatch and separately enforce its execution
+    window. The ordinary bounded duration/expiry checks remain conservative.
+    """
+    try:
+        return _funding_gate(store, cfg, current, execution_only=True)
+    except (KeyError, TypeError, ValueError, AttributeError, DecimalException):
+        return "malformed funding evidence or spending ledger"
+
+
+def _funding_gate(store, cfg, current, *, reservation_key=None, execution_only=False):
     funding = store.get("confirmed", "research_funding", scope="global")
     if not funding or funding.get("basis") != "provider_confirmed_available_credit":
         return "fresh provider credit evidence required"
@@ -69,7 +81,7 @@ def _funding_gate(store, cfg, current, *, reservation_key=None):
             return "durable funding reservation amount changed"
     if allocation is None and fingerprint(records) != funding["spending_sha256"]:
         return "spending changed since funding verification"
-    allowed_status = {"settled", "reserved"} if allocation is not None else {"settled"}
+    allowed_status = {"settled", "reserved"} if allocation is not None and not execution_only else {"settled"}
     if any(
         json.loads(body).get("status") not in allowed_status or json.loads(body).get("unknown_total")
         for _, body in records
@@ -136,7 +148,9 @@ def _funding_gate(store, cfg, current, *, reservation_key=None):
             if key not in baseline:
                 subsequent += amount
         available = allocated - subsequent
-    required = reserved if reservation_key is not None else cfg.research_max_cost_usd
+    required = (
+        dec(0) if execution_only else reserved if reservation_key is not None else cfg.research_max_cost_usd
+    )
     if available + reserved < required:
         return "confirmed credit cannot fund full capped run and buffer"
     if dec(funding["buffer_usd"]) < 10:
