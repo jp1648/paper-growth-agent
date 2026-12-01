@@ -17,6 +17,19 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+December 1 repair release: `968848f` / image `2ae44f4a…` is deployed and independently
+verified at 16:46 UTC, with trading still paused. It enforces actual activity
+deadlines before API dispatch, reuses exact-byte static validation while retaining
+live gates, and permits one explicit fresh-research recovery after the canceled
+tail without resetting ancestry, claims or costs. Both CI pipelines passed:
+2,130 tests, two skipped. The one-CPU repeated-validation boundary improved from
+10.91 seconds to 4.17–4.97 seconds; full paid completion is not yet proven.
+All 86 spending rows, funding, original experiment and orders are unchanged;
+cash remains $99,655.93 with one AAPL share and no open orders or active research.
+Fresh sources were captured at 16:36 UTC and exported without model calls or
+ledger writes. The next paid attempt still needs a renewed bounded approval;
+no current investment acceptance or paper activation is claimed.
+
 December 1 follow-up: the prerequisite-reusing valuation tail stopped at its
 30-minute valuation activity timeout. Exact cancellation is confirmed with zero
 pending activities; no completed valuation, critique or decision resulted. Expiry accounting settled $5.321385 in known local estimated usage, with no

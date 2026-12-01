@@ -7029,3 +7029,37 @@ A separate local checkpoint-copy measurement (approximately 0.13 seconds to copy
 and 0.002 seconds to encode) is not a full-run timing proof. The next performance
 repair still needs evidence of complete-path feasibility, independent review and
 its own release checks before any separately authorized paid attempt.
+
+
+### December 1 timing and bounded recovery release — deployed, paused
+
+Revision `968848f`, image `2ae44f4a…`, combines actual Temporal activity deadline
+checks, exact-byte static validation reuse and one explicit fresh-report bridge
+from the canceled, known-settled prerequisite tail. Original claims, history,
+costs, ancestor limits and live checks remain intact; no bridge descendants or
+automatic paid retries are permitted. Both exact-head CI pipelines passed,
+including 2,130 tests (two skipped), 88% coverage and safety mutation checks.
+
+On the actual one-CPU/two-GiB VM, repeated validation fell from 10.9147 seconds
+to 4.1710–4.9654 seconds. The measurement includes unchanged live parent checks;
+it is not proof of complete research latency. Independent deployment verification
+at 16:46:16–16:46:31 UTC confirms exact source/image in both containers, ordinary
+configuration, original pause, clean worker stop (exit zero), two-GiB worker
+limit, all 86 raw spending records/funding/experiment/orders unchanged, no active
+research and no broker open orders. Cash is $99,655.93; one AAPL share remains.
+
+Fresh GET evidence captured at 16:36:26 UTC is preserved. The first export failed
+because the closed tail journal lacked SQLite sidecars on a read-only mount.
+A separately reviewed diagnostic-only repair read that exact journal under its
+original exclusive lock with no sidecars and matching before/after raw hash and
+identity. Other journals retained ordinary read-only access. Export succeeded
+without new network calls, model calls, ledger writes or changed controls; owned
+container cleanup is confirmed. This diagnostic adapter is not a runtime gate
+bypass. Evidence coverage remains explicitly partial and needs economic review.
+
+Private evidence: `state/research-bridge-release-20261201/independent-release-review.json`,
+`independent-operational-review.json`,
+`state/validation-onecpu-comparison-20261201/independent-result-review.json`, and
+`state/fresh-bridge-proposal-20261201/capture-proof.json`.
+The prior paid-attempt authority is spent. No new paid attempt, accepted current
+thesis, paper cycle or ongoing trading was activated by this release.
