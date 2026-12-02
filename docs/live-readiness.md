@@ -7063,3 +7063,42 @@ Private evidence: `state/research-bridge-release-20261201/independent-release-re
 `state/fresh-bridge-proposal-20261201/capture-proof.json`.
 The prior paid-attempt authority is spent. No new paid attempt, accepted current
 thesis, paper cycle or ongoing trading was activated by this release.
+
+
+### December 1 evening fresh bridge — closed after citation validation failure
+
+The explicitly approved single $20 attempt `held-aapl-fresh-bridge-20261201-1`
+ran with the reviewed temporary $28.723785 daily ceiling. Business and catalyst
+reports completed. At 00:50:17 UTC December 2, valuation failed because its report
+omitted three original-source IDs required by the selected normalization bridge.
+The report matched that calculation's values ($90.15/$142.77/$200.90); this does
+not establish sound economic reasoning. The citation validator correctly rejected
+it. No completed valuation, critique, decision, publication or paper order resulted.
+This failure was not an activity timeout. Repeated warm validation improvements
+also do not remove the independently identified duplicated cold stage validation.
+
+Exact workflow cancellation and zero pending activities were confirmed. Both
+services stopped cleanly. After the original reservation expired, immutable
+accounting settled **$8.221665** in known local estimated usage, with no unknown
+charge; this is not a reconciled provider bill. December 1 estimated spend totals
+$16.945450; the opening attempts total $19.118410. No paid retry was launched.
+Ordinary limits (`fada4d29…`) and both paused services on image `2ae44f4a…` are
+restored. Fresh checks at 01:07 UTC confirm all 86 prior spending rows preserved,
+87 known settled rows, unchanged funding/experiment/history/pause, no active
+workflow or open broker order, $99,655.93 cash and one AAPL share.
+
+The offline fix exposes the selected calculation's required original-source IDs
+in compact tool outputs and the valuation schema. Missing calculation citations
+use the existing one-shot durable, budget/deadline-bounded correction path. It
+preserves the rejected output, does not append citations automatically, revalidates
+the corrected report, and leaves unsupported evidence or mismatched arithmetic
+rejected. Independent source review passed; the full local offline suite passed
+2,133 tests, seven skipped and one paper test deselected. Ruff and diff checks
+passed. This fix is not yet deployed or validated by another paid attempt.
+
+Private evidence: `state/fresh-bridge-terminal-20261201/failure-reason.json`,
+`citation-diagnosis.json`, `independent-citation-fix-review.json`, and
+`state/fresh-bridge-close-20261201/{cancel-confirmation,accounting-invocation,postrestore-runtime,postrestore-broker}.json`.
+Current investment acceptance and paper activation remain incomplete. Original
+fresh-source cutoff 23:49:41 UTC expires before the next regular market opening;
+no next-day readiness is implied. The one-attempt approval is consumed.

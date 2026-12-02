@@ -576,3 +576,15 @@ is bound to the expected semantic artifacts and rechecked after validation; a
 fresh ledger transaction detects concurrent commits. Any change discards the
 proof and blocks dispatch. Proofs are bound to one activity/context/configuration;
 there is no process-global, metadata-only or cross-run cache.
+
+### Selected-calculation citation completeness
+
+Valuation reports must cite the original-source dependencies of their selected
+immutable calculation, including normalization, capex, forecasts, variants and
+finite adjustments. Compact calculation tools expose these dependencies explicitly.
+A missing dependency may use the existing single durable citation-correction
+attempt, within unchanged budget and activity-deadline checks. The rejected report
+and missing IDs are retained before that attempt; replay cannot authorize another.
+The model must inspect support or withdraw the calculation and values with explicit
+gaps. No automatic citation union, arithmetic change, or research acceptance follows.
+Reviewed synthesis remains a single-dispatch path without citation repair.

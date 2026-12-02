@@ -17,6 +17,19 @@ observability data for a password-protected, read-only Next.js dashboard.
 
 ## Last recorded status
 
+December 1 evening approved attempt is closed. Business and catalyst reports
+completed; valuation was rejected for three omitted original-source citations
+required by its chosen normalization calculation. It did not time out, and no
+critique, final decision, accepted thesis or order resulted. Exact cancellation
+is confirmed; $8.221665 in known estimated API usage is settled with no unknown
+charge. Ordinary limits and both services are restored on image `2ae44f4a…`,
+with the original pause, 86 prior spending rows, funding and order history intact.
+Fresh broker evidence: $99,655.93 cash, one AAPL share, no open orders or active
+workflows. A reviewed offline citation-contract/correction fix passes 2,133 tests
+(seven skipped, one paper test deselected); it is not deployed or paid-run proven.
+No further paid retry is authorized. See the latest readiness entry.
+
+
 December 1 repair release: `968848f` / image `2ae44f4a…` is deployed and independently
 verified at 16:46 UTC, with trading still paused. It enforces actual activity
 deadlines before API dispatch, reuses exact-byte static validation while retaining

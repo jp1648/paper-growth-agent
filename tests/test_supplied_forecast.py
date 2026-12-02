@@ -65,9 +65,13 @@ def test_hypothesis_uses_only_registered_exact_originals_and_same_kernel(monkeyp
         "bull_value",
         "inputs_sha256",
         "evidence_id_map",
+        "required_evidence",
         "note",
     }
     calculation = desk.calculations[result["calculation_id"]]
+    from trader.research_team import calculation_evidence
+
+    assert result["required_evidence"] == calculation_evidence(calculation)
     assert calculation["inputs"]["financial_source_id"] == source["id"]
     assert calculation["inputs"]["annual_operating_forecast"]["cases"][0]["segments"][0]["evidence_ids"] == [
         "fresh-policy"

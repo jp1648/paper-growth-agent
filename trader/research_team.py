@@ -142,7 +142,7 @@ class Valuation(Model):
     margin_of_safety: str
     evidence_ids: list[str] = Field(
         min_length=1,
-        description="Exact original source IDs only. Never include calculation IDs; cite calculations in narrative fields or calculation_id.",
+        description="Exact original source IDs only. Include every supporting source required by the selected calculation: financial input, capex, normalization, forecasts, variations and finite adjustments. Inspect support; if unsupported, withdraw the calculation and leave values unknown with explicit gaps. Never include calculation IDs; cite calculations in narrative fields or calculation_id.",
     )
 
 
@@ -257,6 +257,44 @@ class ResearchLimit(RuntimeError):
 
 class ResearchStageYield(BaseException):
     """A durable correction was recorded; its prerequisite stages must run next."""
+
+
+def calculation_evidence(calculation):
+    """Original-source dependencies of the selected immutable calculation."""
+    provenance = calculation.get("financial_provenance") or {}
+    groups = {"financial_input": [provenance["source_id"]] if provenance.get("source_id") else []}
+    groups["capital_expenditure"] = (provenance.get("capital_expenditure_source") or {}).get(
+        "evidence_ids", []
+    )
+    for name in (
+        "normalization_bridge",
+        "operating_forecast",
+        "annual_operating_forecast",
+        "variation_provenance",
+    ):
+        groups[name] = (calculation.get(name) or {}).get("evidence_ids", [])
+    groups["finite_cash_adjustments"] = [
+        ref
+        for row in calculation.get("inputs", {}).get("finite_cash_adjustments", [])
+        for ref in row["evidence_ids"]
+    ]
+    return {name: sorted(set(refs)) for name, refs in groups.items() if refs}
+
+
+class MissingCalculationEvidence(ValueError):
+    def __init__(self, calculation_id, missing):
+        self.calculation_id = calculation_id
+        self.missing = missing
+        messages = {
+            "financial_input": "Valuation must cite its financial input provenance",
+            "capital_expenditure": "Valuation must cite its capital-expenditure source evidence",
+            "normalization_bridge": "Valuation must cite all normalization bridge evidence",
+            "operating_forecast": "Valuation must cite all operating forecast evidence",
+            "annual_operating_forecast": "Valuation must cite all operating forecast evidence",
+            "variation_provenance": "Valuation must cite all operating forecast evidence",
+            "finite_cash_adjustments": "Valuation must cite all finite cash adjustment evidence",
+        }
+        super().__init__(messages[next(iter(missing))])
 
 
 class UnknownEvidence(ValueError):
@@ -2015,6 +2053,7 @@ class ResearchDesk:
                     },
                     "inputs_sha256": hashlib.sha256(dumps(result["inputs"]).encode()).hexdigest(),
                     "evidence_id_map": mapping,
+                    "required_evidence": calculation_evidence(result),
                     "note": "Conditional hypothesis arithmetic only, not forecast/claim verification or investment acceptance. read_source(calculation_id) supplies full canonical inputs for independent review.",
                 }
             except (ValueError, TypeError, DecimalException) as exc:
@@ -2198,6 +2237,7 @@ class ResearchDesk:
                                         dumps(child["inputs"]).encode()
                                     ).hexdigest(),
                                     "patch_count": len(audit),
+                                    "required_evidence": calculation_evidence(child),
                                 }
                             )
                     except (ValueError, TypeError, KeyError, IndexError, DecimalException):
@@ -2338,7 +2378,11 @@ class ResearchDesk:
                     "note": str(exc)[:600],
                     "calculation_created": False,
                 }
-            return {"calculation_id": calculation_id, **diagnostics}
+            return {
+                "calculation_id": calculation_id,
+                "required_evidence": calculation_evidence(calculation),
+                **diagnostics,
+            }
 
         inspect_valuation.handle_validation_error = lambda _error: dumps(
             {
@@ -2388,6 +2432,9 @@ class ResearchDesk:
                             or not self.sources[ref]["content"].strip()
                         )
                     )
+            if isinstance(exc, MissingCalculationEvidence):
+                details["calculation_id"] = exc.calculation_id
+                details["missing_calculation_evidence"] = copy.deepcopy(exc.missing)
             with self.budget.lock:
                 self.budget.events.append(("research_rejected_report", details))
             raise
@@ -2422,38 +2469,19 @@ class ResearchDesk:
                     raise ValueError("Unsupported valuation must leave all values unknown")
                 return result
             calculation = self.calculations.get(result["calculation_id"])
-            provenance = (calculation or {}).get("financial_provenance")
-            if not provenance or provenance["source_id"] not in result["evidence_ids"]:
-                raise ValueError("Valuation must cite its financial input provenance")
-            selection = provenance.get("capital_expenditure_source")
-            if selection and not set(selection["evidence_ids"]).issubset(result["evidence_ids"]):
-                raise ValueError("Valuation must cite its capital-expenditure source evidence")
-            if (
-                calculation
-                and calculation.get("normalization_bridge")
-                and not set(calculation["normalization_bridge"]["evidence_ids"]).issubset(
-                    result["evidence_ids"]
-                )
-            ):
-                raise ValueError("Valuation must cite all normalization bridge evidence")
-            forecast_refs = set((calculation or {}).get("operating_forecast", {}).get("evidence_ids", []))
-            forecast_refs.update(
-                (calculation or {}).get("annual_operating_forecast", {}).get("evidence_ids", [])
-            )
-            forecast_refs.update((calculation or {}).get("variation_provenance", {}).get("evidence_ids", []))
-            if not forecast_refs.issubset(result["evidence_ids"]):
-                raise ValueError("Valuation must cite all operating forecast evidence")
-            finite_refs = {
-                ref
-                for row in (calculation or {}).get("inputs", {}).get("finite_cash_adjustments", [])
-                for ref in row["evidence_ids"]
-            }
-            if not finite_refs.issubset(result["evidence_ids"]):
-                raise ValueError("Valuation must cite all finite cash adjustment evidence")
             if not calculation or any(
                 result[k] != calculation[k] for k in ("bear_value", "base_value", "bull_value")
             ):
                 raise ValueError("Valuation must match a deterministic calculation")
+            if not (calculation.get("financial_provenance") or {}).get("source_id"):
+                raise ValueError("Valuation must cite its financial input provenance")
+            missing = {
+                group: sorted(set(refs) - set(result["evidence_ids"]))
+                for group, refs in calculation_evidence(calculation).items()
+                if set(refs) - set(result["evidence_ids"])
+            }
+            if missing:
+                raise MissingCalculationEvidence(result["calculation_id"], missing)
         return result
 
     def invoke_report(self, agent, schema, state, config):
@@ -2461,7 +2489,7 @@ class ResearchDesk:
         output = checkpoint.invoke(agent, state, config) if checkpoint else agent.invoke(state, config)
         try:
             self.validate(schema, output.get("structured_response"))
-        except (UnknownEvidence, ClaimEvidenceError) as exc:
+        except (UnknownEvidence, ClaimEvidenceError, MissingCalculationEvidence) as exc:
             if "reviewed_synthesis" in self.continuation:
                 raise
             report = schema.model_validate(output["structured_response"]).model_dump(mode="json")
@@ -2491,6 +2519,13 @@ class ResearchDesk:
             instruction = "Unknown original-source citations. Correct the report once; do not invent support or change claims just to pass validation. Document navigation and calculation IDs are not evidence IDs. Use only supporting registered sources, and disclose unsupported claims as gaps."
             if isinstance(exc, ClaimEvidenceError):
                 instruction = "Claim coverage requires inspected original SEC disclosure evidence, not structured financial facts or derived calculations. Correct the report once. Retrieve supporting original passages if available within the existing budget; otherwise mark the affected claim unread or unsupported_treatment, with empty claim evidence_ids and an explicit gap. Do not relabel a source, invent support, or claim research completion. Preserve unresolved material gaps and unknown valuation values. Other report evidence may retain relevant structured facts."
+            repair_details = {}
+            if isinstance(exc, MissingCalculationEvidence):
+                instruction = "The selected immutable calculation has uncited original-source dependencies. Correct the report once within the existing budget. Inspect the listed sources and calculation; include each only if it supports the stated treatment. Do not automatically append IDs, relabel sources, change claims merely to pass, or treat citation completeness as investment acceptance. If support cannot be substantiated, withdraw calculation_id and all three values to null and explicitly preserve unresolved material gaps."
+                repair_details = {
+                    "calculation_id": exc.calculation_id,
+                    "missing_calculation_evidence": exc.missing,
+                }
             repair_state = {
                 "messages": [
                     *output["messages"],
@@ -2499,6 +2534,7 @@ class ResearchDesk:
                         "content": dumps(
                             {
                                 "validation_error": instruction,
+                                **repair_details,
                                 "rejected_ids": unknown,
                                 "registered_source_ids": sorted(self.sources),
                             }
