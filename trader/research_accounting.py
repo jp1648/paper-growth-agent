@@ -6,6 +6,7 @@ import zlib
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+from .config import cache_split
 from .models import dec, dt, dumps, now
 from .paper_dispatch import fingerprint
 from .research_journal import Journal
@@ -47,6 +48,10 @@ def _decode_body(body, headers):
         return None
 
 
+def _rate(value):
+    return None if value is None else dec(value)
+
+
 def _prior_cost(budget, cfg, record):
     if (
         not isinstance(budget, dict)
@@ -69,6 +74,8 @@ def _prior_cost(budget, cfg, record):
             or event.get("reasoning_effort") != route.reasoning_effort
             or dec(event.get("input_cost_per_million")) != route.input_cost_per_million
             or dec(event.get("output_cost_per_million")) != route.output_cost_per_million
+            or _rate(event.get("cache_write_cost_per_million")) != route.cache_write_cost_per_million
+            or _rate(event.get("cached_input_cost_per_million")) != route.cached_input_cost_per_million
         ):
             raise AccountingEvidenceError("Prior model route or price changed")
         usage = event.get("usage")
@@ -79,10 +86,11 @@ def _prior_cost(budget, cfg, record):
             _nonnegative_int(usage.get(name)) for name in ("input_tokens", "output_tokens")
         ):
             raise AccountingEvidenceError("Prior model usage is malformed")
-        expected = (
-            dec(usage["input_tokens"]) * route.input_cost_per_million
-            + dec(usage["output_tokens"]) * route.output_cost_per_million
-        ) / dec(1_000_000)
+        split = usage.get("cache_write_tokens", 0), usage.get("cached_tokens", 0)
+        recorded = all(name in usage for name in ("cache_write_tokens", "cached_tokens"))
+        if recorded != route.cache_priced or cache_split(usage["input_tokens"], *split) != split:
+            raise AccountingEvidenceError("Prior model usage is malformed")
+        expected = route.cost(usage["input_tokens"], usage["output_tokens"], *split)
         if dec(event["estimated_usd"]) != expected:
             raise AccountingEvidenceError("Prior model cost differs from its saved usage")
         charged += expected
@@ -156,10 +164,14 @@ def _current_usage(evidence, cfg, role):
         or usage["total_tokens"] != usage["input_tokens"] + usage["output_tokens"]
     ):
         return None, active
-    cost = (
-        dec(usage["input_tokens"]) * route.input_cost_per_million
-        + dec(usage["output_tokens"]) * route.output_cost_per_million
-    ) / dec(1_000_000)
+    details = usage.get("input_tokens_details")
+    details = details if isinstance(details, dict) else {}
+    cost = route.cost(
+        usage["input_tokens"],
+        usage["output_tokens"],
+        details.get("cache_write_tokens"),
+        details.get("cached_tokens"),
+    )
     return {
         "input_tokens": usage["input_tokens"],
         "output_tokens": usage["output_tokens"],

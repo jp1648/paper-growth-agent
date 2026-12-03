@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from .alpaca import safe_error
 from .claims import ClaimEvidenceError, ClaimsCoverage, claim_gaps, validate_claim_coverage
+from .config import cache_split
 from .evidence import SEC_MAX_RESPONSE_BYTES, EvidenceTooLarge
 from .financials import (
     AnnualOperatingForecast,
@@ -369,6 +370,30 @@ def compact_hypothesis(hypothesis):
     return result if len(dumps(result).encode()) < len(dumps(hypothesis).encode()) else hypothesis
 
 
+def mark_cacheable_prefix(payload):
+    """Mark the stable opening context so each call can reuse the provider's cache.
+
+    The provider's default cache marker sits on the latest message. The runtime budget
+    note is latest and changes every call, so without an explicit marker every call pays
+    to cache the whole conversation again. Only the outgoing wire body changes.
+    """
+    items = payload.get("input")
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and item.get("role") == "user":
+            text = item.get("content")
+            if isinstance(text, str) and not text.startswith("Runtime budget:"):
+                item["content"] = [
+                    {"type": "input_text", "text": text, "prompt_cache_breakpoint": {"mode": "explicit"}}
+                ]
+            break
+    return payload
+
+
+class CachedPrefixChatOpenAI(ChatOpenAI):
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        return mark_cacheable_prefix(super()._get_request_payload(input_, stop=stop, **kwargs))
+
+
 def role_output_tokens(cfg, role):
     """Keep large annual tool arguments in valuation without reserving them for every role."""
     return min(cfg.research_max_output_tokens, 12000 if role == "valuation" else 5000)
@@ -549,11 +574,10 @@ class Budget:
         with self.lock:
             self.check(latch=not admit_only)
             route = self.cfg.research_model(role)
-            # UTF-8 byte count plus framing reserve intentionally overestimates ordinary text tokens.
-            reserve = (
-                dec(size + 2048) * route.input_cost_per_million
-                + dec(role_output_tokens(self.cfg, role)) * route.output_cost_per_million
-            ) / dec(1000000)
+            # At the default of one byte per token this overestimates ordinary text tokens; a higher setting trades that margin away.
+            reserve = route.reserve(
+                size, role_output_tokens(self.cfg, role), self.cfg.research_reserve_bytes_per_token
+            )
             if not self.unrestricted_research and (
                 size > self.cfg.research_max_input_bytes
                 or self.models >= self.cfg.research_max_model_calls
@@ -961,17 +985,22 @@ class Guard(AgentMiddleware):
         route = cfg.research_model(self.role)
         tokens_in = sum(u["input_tokens"] for u in usage)
         tokens_out = sum(u["output_tokens"] for u in usage)
-        cost = (
-            (
-                (
-                    dec(tokens_in) * route.input_cost_per_million
-                    + dec(tokens_out) * route.output_cost_per_million
-                )
-                / dec(1000000)
-            )
-            if usage
-            else None
-        )
+
+        def reported(key):
+            details = [u.get("input_token_details") for u in usage]
+            values = [d.get(key) if isinstance(d, dict) else None for d in details]
+            return sum(values) if all(type(v) is int and v >= 0 for v in values) else None
+
+        written, cached = cache_split(tokens_in, reported("cache_creation"), reported("cache_read"))
+        cost = route.cost(tokens_in, tokens_out, written, cached) if usage else None
+        tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
+        rates = {}
+        if route.cache_priced:
+            tokens |= {"cache_write_tokens": written, "cached_tokens": cached}
+            rates = {
+                "cache_write_cost_per_million": route.cache_write_cost_per_million,
+                "cached_input_cost_per_million": route.cached_input_cost_per_million,
+            }
         with self.budget.lock:
             if cost is not None:
                 self.budget.reserved += cost - reserved
@@ -986,9 +1015,14 @@ class Guard(AgentMiddleware):
                         "reasoning_effort": route.reasoning_effort,
                         "input_cost_per_million": route.input_cost_per_million,
                         "output_cost_per_million": route.output_cost_per_million,
-                        "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out} if usage else {},
+                        **rates,
+                        "usage": tokens if usage else {},
                         "estimated_usd": cost,
-                        "note": "Configured budget ceilings; no cache-read or incentive discounts assumed"
+                        "note": (
+                            "Configured budget ceilings per reported input category; no incentive discounts assumed"
+                            if route.cache_priced
+                            else "Configured budget ceilings; no cache-read or incentive discounts assumed"
+                        )
                         if usage
                         else "Failed call; billed cost unknown",
                     },
@@ -2827,10 +2861,11 @@ class ResearchDesk:
                             ]
                             size = max(sizes) if sizes else self.cfg.research_max_input_bytes
                             route = self.cfg.research_model(name)
-                            minimum_tail += (
-                                dec(size + 2048) * route.input_cost_per_million
-                                + dec(role_output_tokens(self.cfg, name)) * route.output_cost_per_million
-                            ) / dec(1000000)
+                            minimum_tail += route.reserve(
+                                size,
+                                role_output_tokens(self.cfg, name),
+                                self.cfg.research_reserve_bytes_per_token,
+                            )
                         # Minimum-tail preflight only; extra calls/context growth still face every hard guard.
                         if self.budget.reserved + minimum_tail > self.budget.limit:
                             raise ToolException(
@@ -3418,7 +3453,7 @@ class DeepResearchTeam:
         from .research_transport import ResearchTransport
 
         return {
-            role: ChatOpenAI(
+            role: CachedPrefixChatOpenAI(
                 model=route.model,
                 reasoning={"effort": route.reasoning_effort},
                 service_tier="default",

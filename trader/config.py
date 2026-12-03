@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .models import PAPER_URL, Model
 
@@ -17,11 +17,88 @@ class Security(Model):
     kind: Literal["common_stock"] = "common_stock"
 
 
+MILLION = Decimal(1_000_000)
+# Optional settings left out of saved configuration while unset, so adding them
+# does not change the fingerprint that existing records are bound to.
+OPTIONAL_DEFAULTS = {
+    "cache_write_cost_per_million": None,
+    "cached_input_cost_per_million": None,
+    "research_reserve_bytes_per_token": 1,
+}
+
+
+def _omit_unset(data):
+    return {k: v for k, v in data.items() if k not in OPTIONAL_DEFAULTS or v != OPTIONAL_DEFAULTS[k]}
+
+
+def _check_cache_ceilings(rates):
+    """Cached input may not exceed plain input, which may not exceed cache writes."""
+    plain, written, cached = (
+        rates.input_cost_per_million,
+        rates.cache_write_cost_per_million,
+        rates.cached_input_cost_per_million,
+    )
+    if plain is not None and written is not None and written < plain:
+        raise ValueError("cache_write_cost_per_million must not be below input_cost_per_million")
+    if plain is not None and cached is not None and cached > plain:
+        raise ValueError("cached_input_cost_per_million must not be above input_cost_per_million")
+
+
+def cache_split(input_tokens, written, cached):
+    """Return the provider's (written, cached) input split, or all input as written if it is unusable."""
+    if all(type(n) is int and n >= 0 for n in (written, cached)) and written + cached <= input_tokens:
+        return written, cached
+    return input_tokens, 0
+
+
 class ResearchModel(Model):
     model: str = Field(min_length=1)
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     input_cost_per_million: Decimal = Field(ge=0)
     output_cost_per_million: Decimal = Field(ge=0)
+    cache_write_cost_per_million: Decimal | None = Field(default=None, ge=0)
+    cached_input_cost_per_million: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def cache_ceilings_ordered(self):
+        _check_cache_ceilings(self)
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        return _omit_unset(handler(self))
+
+    @property
+    def cache_priced(self):
+        return self.cache_write_cost_per_million is not None or self.cached_input_cost_per_million is not None
+
+    @property
+    def top_input_cost_per_million(self):
+        """The highest input ceiling: what input costs when nothing is known about caching."""
+        written = self.cache_write_cost_per_million
+        return self.input_cost_per_million if written is None else written
+
+    def cost(self, input_tokens, output_tokens, written=None, cached=None):
+        """Estimated ceiling cost of one call from provider-reported token counts."""
+        top = self.top_input_cost_per_million
+        written, cached = cache_split(input_tokens, written, cached)
+        cached_rate = (
+            top if self.cached_input_cost_per_million is None else self.cached_input_cost_per_million
+        )
+        return (
+            Decimal(input_tokens - written - cached) * self.input_cost_per_million
+            + Decimal(written) * top
+            + Decimal(cached) * cached_rate
+            + Decimal(output_tokens) * self.output_cost_per_million
+        ) / MILLION
+
+    def reserve(self, size_bytes, output_tokens, bytes_per_token=1):
+        """Pre-dispatch ceiling for a request of this size, before caching is known."""
+        tokens = -(-size_bytes // bytes_per_token) + 2048
+        return (
+            Decimal(tokens) * self.top_input_cost_per_million
+            + Decimal(output_tokens) * self.output_cost_per_million
+        ) / MILLION
 
 
 class Settings(Model):
@@ -83,6 +160,10 @@ class Settings(Model):
     sec_user_agent: str = ""
     input_cost_per_million: Decimal | None = Field(default=None, ge=0)
     output_cost_per_million: Decimal | None = Field(default=None, ge=0)
+    cache_write_cost_per_million: Decimal | None = Field(default=None, ge=0)
+    cached_input_cost_per_million: Decimal | None = Field(default=None, ge=0)
+    # Bytes assumed per input token when reserving before a call. 1 is the most cautious.
+    research_reserve_bytes_per_token: int = Field(default=1, ge=1, le=3)
     universe: dict[Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9.\-]{0,9}$")], Security] = Field(
         default_factory=dict
     )
@@ -104,10 +185,17 @@ class Settings(Model):
             reasoning_effort=self.reasoning_effort,
             input_cost_per_million=self.input_cost_per_million,
             output_cost_per_million=self.output_cost_per_million,
+            cache_write_cost_per_million=self.cache_write_cost_per_million,
+            cached_input_cost_per_million=self.cached_input_cost_per_million,
         )
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        return _omit_unset(handler(self))
 
     @model_validator(mode="after")
     def paper_only(self):
+        _check_cache_ceilings(self)
         if self.temporal_address is not None and (
             not self.temporal_address.strip()
             or not self.temporal_tls

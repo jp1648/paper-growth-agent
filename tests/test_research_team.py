@@ -565,7 +565,7 @@ def test_role_models_route_and_charge_actual_roles(env, decision, monkeypatch):
         clients.append((kwargs, model))
         return model
 
-    monkeypatch.setattr("trader.research_team.ChatOpenAI", client)
+    monkeypatch.setattr("trader.research_team.CachedPrefixChatOpenAI", client)
     research = DeepResearchTeam(service.cfg, service.store, Evidence())
     result = build_graph(service, research).invoke({"symbol": "ACME", "run_key": "routed"})
     assert result["execution"]["status"] == "submitted"
@@ -604,7 +604,9 @@ def test_missing_default_rates_fails_before_any_client(monkeypatch):
     cfg = Settings.load("config.example.toml")
     cfg.input_cost_per_million = None
     clients = []
-    monkeypatch.setattr("trader.research_team.ChatOpenAI", lambda **kwargs: clients.append(kwargs))
+    monkeypatch.setattr(
+        "trader.research_team.CachedPrefixChatOpenAI", lambda **kwargs: clients.append(kwargs)
+    )
     with pytest.raises(ValueError, match="token rates"):
         DeepResearchTeam(cfg, None, Evidence()).models()
     assert clients == []
@@ -910,7 +912,7 @@ def test_openai_responses_wire_contract_and_refusal(mode, model_id, monkeypatch,
     budget = Budget(cfg)
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
     monkeypatch.setattr(
-        "trader.research_team.ChatOpenAI",
+        "trader.research_team.CachedPrefixChatOpenAI",
         lambda **kwargs: ChatOpenAI(
             http_client=httpx.Client(transport=httpx.MockTransport(handler)), **kwargs
         ),
@@ -1554,7 +1556,7 @@ def test_finalization_client_is_lead_only_180_second_timeout_no_retry(env, monke
     service.cfg.output_cost_per_million = dec("1")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-only")
     calls = []
-    monkeypatch.setattr("trader.research_team.ChatOpenAI", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr("trader.research_team.CachedPrefixChatOpenAI", lambda **kwargs: calls.append(kwargs))
     worker = DeepResearchTeam(service.cfg, service.store, Evidence())
     assert set(worker.models(finalizing=True)) == {"research_lead"}
     assert len(calls) == 1 and calls[0]["timeout"] == 180 and calls[0]["max_retries"] == 0
@@ -3468,7 +3470,7 @@ def test_role_timeout_reaches_actual_sdk_wire_without_retry(env, monkeypatch, ro
         )
 
     monkeypatch.setattr(
-        "trader.research_team.ChatOpenAI",
+        "trader.research_team.CachedPrefixChatOpenAI",
         lambda **kwargs: ChatOpenAI(
             http_client=httpx.Client(transport=httpx.MockTransport(handler)), **kwargs
         ),

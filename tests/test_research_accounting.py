@@ -15,7 +15,15 @@ from trader.store import Store
 
 
 def fixture_run(
-    tmp_path, *, usage=None, wire_model=None, with_response=True, prior_known=True, pending_kind="model"
+    tmp_path,
+    *,
+    usage=None,
+    wire_model=None,
+    with_response=True,
+    prior_known=True,
+    pending_kind="model",
+    settings=None,
+    prior=None,
 ):
     cfg = Settings(
         database=str(tmp_path / "ledger.sqlite"),
@@ -23,6 +31,7 @@ def fixture_run(
         input_cost_per_million="1",
         output_cost_per_million="2",
         universe={"ACME": Security(sector="Technology", cik="1")},
+        **(settings or {}),
     )
     store = Store(cfg.database)
     store.put("active", {"id": "experiment-one"}, scope="global")
@@ -57,7 +66,7 @@ def fixture_run(
     route = cfg.research_model("valuation")
     budget = {
         "models": 1,
-        "reserved": dec("0.00001"),
+        "reserved": prior["estimated_usd"] if prior else dec("0.00001"),
         "limit": dec(5),
         "day": day,
         "unrestricted_research": False,
@@ -72,6 +81,7 @@ def fixture_run(
                     "output_cost_per_million": route.output_cost_per_million,
                     "usage": {"input_tokens": 10, "output_tokens": 0} if prior_known else {},
                     "estimated_usd": dec("0.00001") if prior_known else None,
+                    **(prior or {}),
                 },
             )
         ],
