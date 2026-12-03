@@ -4,12 +4,15 @@ import copy
 import hashlib
 import json
 import sqlite3
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
 from .evidence import EvidenceProvider
 from .models import Decision, dec, dumps, now
+from .observability import emit
 from .paper_dispatch import fingerprint, funding_gate
 from .research_checkpoint import PausedOperation, ResearchCancelled, ResearchCheckpoint
 from .research_journal import AmbiguousOperation, BindingMismatch, Journal, JournalError
@@ -80,6 +83,7 @@ class ResearchStages:
         desk_factory=ResearchDesk,
         store_factory=Store,
         before_dispatch=None,
+        setup_seconds=None,
     ):
         required = {"run_key", "experiment_id", "config_sha256", "code_sha256", "context_sha256"}
         if set(binding) != required:
@@ -98,11 +102,33 @@ class ResearchStages:
         self.manifest_hash = fingerprint(binding)
         self.x_factory, self.desk_factory, self.store_factory = x_factory, desk_factory, store_factory
         self.before_dispatch = before_dispatch
+        # Diagnostic only: seconds spent in setup before a stage's first dispatch.
+        self.timing = {} if setup_seconds is None else {"handler_setup": setup_seconds}
+        self._started = None
         from .research_workflow import stage_deadline_check
 
         self.deadline_check = stage_deadline_check()
 
+    @contextmanager
+    def _timed(self, name):
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.timing[name] = round(self.timing.get(name, 0) + time.perf_counter() - start, 3)
+
+    def _emit_timing(self, phase, role):
+        # Best effort: a lost diagnostic must never affect research admission.
+        if self._started is not None:
+            self.timing["activity_start_to_first_dispatch"] = round(time.perf_counter() - self._started, 3)
+        emit(
+            "research_stage_timing",
+            {"phase": phase, "role": role, "seconds": dict(self.timing)},
+            run_key=self.context["run_key"],
+        )
+
     def __call__(self, request):
+        self._started = time.perf_counter()
         if (
             not isinstance(request, dict)
             or set(request) != {"run_key", "manifest_hash", "stage"}
@@ -136,13 +162,14 @@ class ResearchStages:
                 if self.context.get("continuation") is not None:
                     from .research_continuation_authority import check_continuation
 
-                    imported = check_continuation(
-                        self.cfg,
-                        store,
-                        self.private_dir.parent,
-                        self.context,
-                        consume=stage == "acquisition",
-                    )
+                    with self._timed("entry_continuation_check"):
+                        imported = check_continuation(
+                            self.cfg,
+                            store,
+                            self.private_dir.parent,
+                            self.context,
+                            consume=stage == "acquisition",
+                        )
                 elif stage in {"import", "synthesis_import", "refresh_import"}:
                     raise StageConfigurationError("Import requires explicit continuation authority")
                 if store.db.execute(
@@ -433,7 +460,9 @@ class ResearchStages:
         if self.deadline_check is not None:
             self.deadline_check()
         if self.before_dispatch is not None:
-            self.before_dispatch()
+            with self._timed("delegation_dispatch_check"):
+                self.before_dispatch()
+        self._emit_timing(phase, role)
         if self.deadline_check is not None:
             self.deadline_check()
         desk.budget.tool()

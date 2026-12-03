@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import signal
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -170,6 +171,7 @@ def stage_handler(config_path, root):
         from .research_stages import ResearchStages, cached_stage_receipt
         from .research_team import DeepResearchTeam
 
+        started = time.perf_counter()
         cfg = Settings.load(config_path)
         store = Store(cfg.database)
         try:
@@ -210,6 +212,7 @@ def stage_handler(config_path, root):
                     parent_verifier=parent_verifier,
                     bundle_validator=bundle_validator,
                 ),
+                setup_seconds=round(time.perf_counter() - started, 3),
             )(request)
         finally:
             if isinstance(models, dict):
