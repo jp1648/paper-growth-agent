@@ -58,6 +58,12 @@ def main(argv=None):
         "resolve-notification", help="Record delivery evidence without sending a message"
     )
     notification.add_argument("file")
+    budget = sub.add_parser(
+        "approve-research-budget",
+        help="Record an operator-approved research budget that later runs draw down; no model call",
+    )
+    budget.add_argument("file")
+    sub.add_parser("research-budget", help="Show what is left of the approved research budget")
     costs = sub.add_parser("record-data-cost")
     costs.add_argument("usd")
     costs.add_argument("--reason", required=True)
@@ -311,6 +317,15 @@ def dispatch(args):
 
             result = resolve_delivery(store, json.loads(Path(args.file).read_text()))
             print(dumps(result))
+            return 0
+        if args.command in ("approve-research-budget", "research-budget"):
+            from .research_budget import approve_budget, budget_status
+
+            if not store.experiment:
+                raise ValueError("A research budget requires an existing experiment")
+            if args.command == "approve-research-budget":
+                approve_budget(store, cfg, json.loads(Path(args.file).read_text()))
+            print(dumps(budget_status(store)))
             return 0
         service = Service(cfg, store, AlpacaBroker(cfg), AlpacaData(cfg))
         if args.command == "init":
