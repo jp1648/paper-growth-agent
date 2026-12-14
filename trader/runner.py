@@ -9,6 +9,7 @@ from .alpaca import safe_error
 from .lifecycle import execution_end
 from .models import dec, dt, news_time, now
 from .observability import traced
+from .paper_dispatch import funding_gate
 from .reports import daily_report, portfolio_report
 from .spending import spending_status
 
@@ -297,6 +298,15 @@ class Runner:
                     self.store.log(
                         "interruption", {"run_key": key, "note": "Recovering interrupted finite graph"}
                     )
+                elif not cached and getattr(self.graph, "research_client", None) is not None:
+                    # The first durable stage applies this same gate. Starting a run it would
+                    # refuse leaves a blocked workflow and a pending job that stops later research.
+                    refusal = funding_gate(self.store, self.cfg, now())
+                    if refusal:
+                        outcomes.append(
+                            {"symbol": symbol, "status": "research funding unavailable: " + refusal}
+                        )
+                        continue
                 payload = {
                     "symbol": symbol,
                     "run_key": run_key,
