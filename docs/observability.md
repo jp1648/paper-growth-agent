@@ -115,6 +115,9 @@ and never contacts a model provider or submits broker orders.
 
 The [Vercel-deployable observatory](../dashboard/README.md) reads this database with
 a SELECT-only login. Agent maintenance emits `dashboard.snapshot` for portfolio
-and historical research summaries. Snapshot history is separate from full traces;
+and historical research summaries. The dashboard reads only the newest snapshot;
+`deploy/telemetry-snapshot-retention.sql` (applied as the table owner) keeps one
+day of them, because unpruned snapshots filled the database disk on 2026-12-05.
+Snapshot history is separate from full traces;
 no missing trace is reconstructed. Run ad hoc agent commands inside the existing
 agent container so SQLite writers share the same filesystem/locking environment.
