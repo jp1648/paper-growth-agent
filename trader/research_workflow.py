@@ -24,6 +24,14 @@ RETRY_POLICY = RetryPolicy(
 )
 SINGLE_ATTEMPT_PATCH = "research-stage-single-attempt-v1"
 SINGLE_ATTEMPT_POLICY = RetryPolicy(maximum_attempts=1)
+# A stage that failed is never repeated here: its model calls already retried inside the stage.
+# Only a lost worker (a missed heartbeat) or a journal it still holds gets another attempt.
+RECOVERY_PATCH = "research-stage-lost-worker-recovery-v1"
+RECOVERY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=15),
+    maximum_attempts=3,
+    non_retryable_error_types=[*RETRY_POLICY.non_retryable_error_types, "StageFailure"],
+)
 STAGE_TIMEOUT_PATCH = "research-stage-thirty-minute-timeout-v1"
 
 
@@ -49,6 +57,10 @@ def cancellation_requested() -> bool:
 
 class StageAmbiguous(Exception):
     """An external operation may have happened; retry requires reconciliation."""
+
+
+class StageBusy(Exception):
+    """Another process still holds this run's journal."""
 
 
 class StageConfigurationError(Exception):
@@ -165,6 +177,8 @@ class ResearchActivities:
             raise ApplicationError(
                 "stage needs manual resolution", type=type(exc).__name__, non_retryable=True
             ) from exc
+        except StageBusy as exc:
+            raise ApplicationError("stage is still held by another worker", type="StageBusy") from exc
         except Exception as exc:
             raise ApplicationError("stage failed", type="StageFailure") from exc
         finally:
@@ -204,7 +218,11 @@ class ResearchWorkflow:
                     ),
                     heartbeat_timeout=timedelta(seconds=10),
                     retry_policy=(
-                        SINGLE_ATTEMPT_POLICY if workflow.patched(SINGLE_ATTEMPT_PATCH) else RETRY_POLICY
+                        RECOVERY_POLICY
+                        if workflow.patched(RECOVERY_PATCH)
+                        else SINGLE_ATTEMPT_POLICY
+                        if workflow.patched(SINGLE_ATTEMPT_PATCH)
+                        else RETRY_POLICY
                     ),
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )

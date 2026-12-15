@@ -256,3 +256,46 @@ def test_role_output_reserve_wire_and_durable_projection_agree(role, expected, t
                 }
         finally:
             checkpoint.close()
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_lead_is_told_when_the_requested_correction_has_finished(corrected):
+    # The accepted-correction reply says the rebuilt reports "must finish before deciding". Left as
+    # the last message after they finished, it made the lead wait for them instead of deciding.
+    desk = desk_for(Settings())
+    desk.reports.update({role: {"unresolved_material_gaps": True} for role in ROLES})
+    call = {"name": "request_correction", "id": "repair", "type": "tool_call", "args": {}}
+    reply = ToolMessage(
+        content="Required corrected reports and fresh critique must finish before deciding",
+        tool_call_id="repair",
+        name="request_correction",
+    )
+    if corrected:
+        desk.correction = {
+            "reports": desk.reports,
+            "calculations": {},
+            "invalidated": ["valuation", "adversarial"],
+        }
+    lead = Guard(
+        desk.budget,
+        "research_lead",
+        {"request_correction"},
+        desk.reports,
+        desk.final_context,
+        desk.correction_available,
+        lambda: desk.correction is not None,
+    )
+    messages, tools, _ = lead._model_request(
+        model_request(
+            [HumanMessage(content="old"), AIMessage(content="", tool_calls=[call]), reply],
+            [desk.correction_tool()],
+        )
+    )
+    assert reply in messages
+    if corrected:
+        assert not tools
+        assert isinstance(messages[-1], HumanMessage)
+        assert "already include every rebuilt report" in messages[-1].content
+        assert "return the final Decision now" in messages[-1].content
+    else:
+        assert messages[-1] == reply

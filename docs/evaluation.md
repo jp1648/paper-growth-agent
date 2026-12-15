@@ -554,9 +554,10 @@ transcripts may still hit the unchanged context limit; offline tail measurement
 is required before authorizing a run.
 
 
-New durable workflows make one attempt per stage activity. A timeout or transient
-failure blocks the workflow until an explicit reviewed resume; it no longer
-automatically starts another activity attempt. The Temporal patch marker preserves
+Temporal repeats a stage activity only after a lost worker or a busy journal. Temporary
+model failures are retried inside the stage; see
+[automatic retries](resumable-research.md#automatic-retries). Any other stage failure
+blocks the workflow, which the executor then closes. Temporal patch markers preserve
 replay of older histories with their original retry policy. Resume still uses the
 same immutable run identity and journal, and does not bypass ambiguous-cost,
 funding, expiry or continuation checks. A resume signal is not spending authority.

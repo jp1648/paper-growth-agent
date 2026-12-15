@@ -194,3 +194,24 @@ def test_original_claim_can_reenter_before_frozen_request(client_env):
     assert client.same_invocation(state, invocation)
     service.store.put(state["run_key"], {**pending, "status": "blocked"}, "paper_slot_pending")
     assert not client.same_invocation(state, invocation)
+
+
+def test_close_stopped_settles_only_after_the_workflow_is_confirmed_stopped(client_env, monkeypatch):
+    service, client, root, transport, context = client_env
+    with pytest.raises(ResearchPending):
+        client.start(context)
+    reference = client.reference_for(context)
+    receipt = {"status": "settled", "unknown_total": False, "settlement_usd": "1"}
+    calls = []
+    monkeypatch.setattr("trader.research_client.close_stopped_run", lambda *a: calls.append(a) or receipt)
+    transport.stop = lambda ref: None
+    with pytest.raises(ResearchPending, match="closing"):
+        client.close_stopped(reference)
+    assert calls == []
+    transport.stop = lambda ref: "canceled"
+    assert client.close_stopped(reference) == receipt
+    assert calls == [(service.cfg, service.cfg.database, root, reference)]
+    assert service.store.get(context["run_key"], "research_workflow_terminal") == {
+        "reference": reference,
+        "status": "canceled",
+    }

@@ -43,6 +43,40 @@ in-flight operation finishes and saves its response before ownership is released
 The next operation is blocked. A hard process kill still leaves a potentially
 ambiguous operation to reconcile.
 
+## Automatic retries
+
+A temporary model-call failure is repeated inside its stage, so finished stages are kept:
+
+| Failure | Attempts | Charged for the failed call |
+|---|---|---|
+| Rate limit (429), or no connection was made | up to 3 | nothing |
+| HTTP 408, 409 or 5xx, or a connection lost after sending | up to 3 | its full pre-dispatch reservation |
+| Answer is not valid structured output, or was cut off at the output limit | 1 repeat, with a correction | reported usage |
+| Worker died during the call | up to 3 | its full pre-dispatch reservation |
+| Refusal, content filter, account, billing or request error | none | reported usage, or nothing if rejected |
+
+Waits are 5 then 20 seconds, or longer (up to 60) when the provider asks. A failed
+attempt is committed to the journal with its charge before the next one starts. The
+next attempt is a separate operation that passes the same cost, call and time limits,
+so a restart replays saved failures and does not repeat them. The reservation charged
+for an uncertain call uses `research_reserve_bytes_per_token`; it is as conservative as
+that setting, not a provider invoice.
+
+Temporal gives a stage up to three attempts only when its worker is lost or another
+process still holds the journal. A stage that fails is not repeated by Temporal. A
+source or tool request interrupted by a crash is not repeated either; it needs review.
+Broker orders are outside this mechanism and keep their own duplicate protection.
+
+## Stopped runs
+
+A run that stops part-way no longer waits for an operator. On its next tick the
+executor cancels the blocked workflow, settles the reservation from saved evidence,
+marks the job failed and logs `research_stopped_closed`, so later research can start.
+That symbol gets no new paid research until the next day, and Telegram reports the stop.
+If usage cannot be proven, the full allowance stays charged and unknown, and the
+funding gate keeps refusing new research until an operator reconciles it. A run
+whose evidence does not match its record stays pending for review, as before.
+
 ## Frozen authority
 
 The manifest binds the original context, experiment, configuration, Python source

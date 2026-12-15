@@ -200,9 +200,44 @@ class Runner:
             self.store.put(slot, {"status": "complete", "at": now()}, "job")
         return result
 
+    def close_stopped_research(self, job, stopped):
+        """Close a run that cannot continue so it does not stop all later research."""
+        receipt = self.graph.research_client.close_stopped(stopped.reference)
+        key = job["key"]
+        result = {
+            "run_key": key,
+            "charged_usd": receipt["settlement_usd"],
+            "unknown_total": receipt["unknown_total"],
+        }
+        self.store.put(
+            key,
+            {
+                "status": "failed",
+                "at": now(),
+                "key": key,
+                "closed_symbol": job["state"]["symbol"],
+                "charged_usd": receipt["settlement_usd"],
+                "unknown_total": receipt["unknown_total"],
+                "reason": f"research stopped at {stopped.stage or stopped.state}; closed",
+            },
+            "job",
+        )
+        self.store.log("research_stopped_closed", {**result, "stage": stopped.stage, "state": stopped.state})
+        return {"status": "stopped research closed", **result}
+
+    def stopped_today(self):
+        # Its model calls already retried inside the run, so the symbol waits for the next market day.
+        zone = ZoneInfo("America/New_York")
+        today = now().astimezone(zone).date()
+        return {
+            job["closed_symbol"]
+            for job in self.store.items("job")
+            if job.get("closed_symbol") and dt(job["at"]).astimezone(zone).date() == today
+        }
+
     def resume_pending_research(self):
         """Poll one saved invocation before opening another research admission."""
-        from .research_client import ResearchPending
+        from .research_client import STOPPED_STATES, ResearchPending
 
         pending = sorted(
             (
@@ -217,7 +252,12 @@ class Runner:
         job = pending[0]
         key, payload = job["key"], job["state"]
         try:
-            state = self.graph.invoke(payload)
+            try:
+                state = self.graph.invoke(payload)
+            except ResearchPending as stopped:
+                if stopped.state not in STOPPED_STATES:
+                    raise
+                return self.close_stopped_research(job, stopped)
         except ResearchPending as pending_result:
             return {
                 "status": "research pending",
@@ -239,6 +279,7 @@ class Runner:
             symbols = set(self.cfg.research_universe) | {p["symbol"] for p in snap["positions"]}
         outcomes = []
         held = {p["symbol"] for p in snap["positions"]}
+        stopped = self.stopped_today()
 
         def priority(symbol):
             attempted = self.store.get(symbol, "research_attempt") or {}
@@ -268,6 +309,11 @@ class Runner:
                 run_key = thesis["run_key"] if pending else key
                 cached = self.store.get(run_key, "research_result")
                 if not cached:
+                    if symbol in stopped:
+                        outcomes.append(
+                            {"symbol": symbol, "status": "research stopped earlier today; not retried"}
+                        )
+                        continue
                     spending = spending_status(self.store, self.cfg.research_daily_cost_usd)
                     if spending["unbounded_unknown_runs"]:
                         outcomes.append({"symbol": symbol, "status": "unbounded model usage unresolved"})

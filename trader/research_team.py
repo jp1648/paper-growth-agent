@@ -61,6 +61,18 @@ from .financials import (
 from .models import Decision, Model, dec, dt, dumps, now
 from .observability import TracePersistenceError, emit, traced
 from .research_projection import project_revision_history, share_context_fields
+from .research_retry import (
+    BOUNDED,
+    LOST,
+    MAX_WAIT,
+    MODEL_ATTEMPTS,
+    NOTHING,
+    UNREADABLE_NOTE,
+    WAITS,
+    ModelCallFailed,
+    classify,
+    unreadable,
+)
 from .spending import DailyReservation
 from .x_api import XDiscovery
 
@@ -617,6 +629,15 @@ class NoHiddenSummaries(AgentMiddleware):
         return "SummarizationMiddleware"
 
 
+CORRECTION_FINISHED = (
+    "The correction cycle you requested is finished: the reports supplied above already include every rebuilt "
+    "report and the fresh critique. No further report will arrive and no further correction is available. "
+    "Review them, then return the final Decision now as the structured answer, not an interim status update. "
+    "Finishing is not acceptance: keep gaps that remain unresolved explicit, and use zero-quantity WATCH or "
+    "HOLD if they prevent a supported action."
+)
+
+
 class Guard(AgentMiddleware):
     def __init__(
         self,
@@ -626,6 +647,7 @@ class Guard(AgentMiddleware):
         reports=None,
         final_context=None,
         repair_available=None,
+        correction_requested=None,
         checkpoint=None,
         dispatch_limit=None,
     ):
@@ -633,6 +655,7 @@ class Guard(AgentMiddleware):
         self.reports = reports if reports is not None else {}
         self.final_context = final_context
         self.repair_available = repair_available
+        self.correction_requested = correction_requested
         self.checkpoint = checkpoint
         self.dispatch_limit = dispatch_limit
         self.running_tasks = set()
@@ -752,19 +775,79 @@ class Guard(AgentMiddleware):
                 "output_schema": request.response_format.schema_spec.json_schema,
                 "max_output_tokens": role_output_tokens(self.budget.cfg, self.role),
             }
-            return self.checkpoint.call(
-                "model",
-                self.role,
-                self.checkpoint.model_identity(payload),
-                payload,
-                lambda: self._wrap_model_call(request, handler),
-                preflight=lambda: self.admit_model(
-                    self.request_bytes(self._model_request(request)[2]), admit_only=True
-                ),
-            )
+            return self._durable_model_call(request, handler, payload)
         return self._wrap_model_call(request, handler)
 
-    def _model_request(self, request):
+    def _durable_model_call(self, request, handler, payload):
+        """Repeat a temporary failure as a new journaled operation.
+
+        Each failed attempt is committed with its charge before the next one starts, so a
+        restart replays the saved failure and never repeats a call that may have been billed.
+        """
+        failures = []
+        while True:
+            attempt = len(failures)
+            note = UNREADABLE_NOTE if any(f["unreadable"] for f in failures) else None
+            result = self.checkpoint.call(
+                "model",
+                self.role,
+                self.checkpoint.model_identity(payload, occurrence=f"retry-{attempt}" if attempt else None),
+                {**payload, "retry": {"attempt": attempt, "note": note}} if attempt else payload,
+                lambda note=note: self._attempt(lambda: self._wrap_model_call(request, handler, note)),
+                preflight=lambda note=note: self.admit_model(
+                    self.request_bytes(self._model_request(request, note)[2]), admit_only=True
+                ),
+                lost=lambda note=note: self._attempt(lambda: self._lost_model_call(request, note)),
+            )
+            failure = result.get("model_call_failed") if isinstance(result, dict) else None
+            if failure is None:
+                return result
+            failures.append(failure)
+            if (
+                not failure["retry"]
+                or len(failures) >= MODEL_ATTEMPTS
+                or sum(f["unreadable"] for f in failures) > 1
+            ):
+                self.budget.failed = True
+                count = f"{len(failures)} attempt{'s' if len(failures) > 1 else ''}"
+                raise ResearchLimit(f"Model call failed after {count}: {failure['reason']}")
+            self.checkpoint.pause(min(MAX_WAIT, max(WAITS[attempt], failure["wait"])))
+
+    @staticmethod
+    def _attempt(call):
+        try:
+            return call()
+        except ModelCallFailed as error:
+            failure = error.failure
+            return {
+                "model_call_failed": {
+                    "reason": failure.reason,
+                    "retry": failure.retry,
+                    "wait": failure.wait,
+                    "unreadable": failure.reason == "unreadable answer",
+                }
+            }
+
+    def _lost_model_call(self, request, note):
+        size = self.request_bytes(self._model_request(request, note)[2])
+        self._fail_model_call(LOST, [], self.admit_model(size), size)
+
+    def _fail_model_call(self, failure, usage, reserved, request_bytes):
+        self.record_usage(usage, reserved, charge=failure.charge, request_bytes=request_bytes)
+        with self.budget.lock:
+            self.budget.events.append(
+                (
+                    "research_call_failed",
+                    {
+                        "role": self.role,
+                        "note": "Failed model call; charge recorded",
+                        "error": failure.reason,
+                    },
+                )
+            )
+        raise ModelCallFailed(failure)
+
+    def _model_request(self, request, note=None):
         messages = self.bounded_messages(request.messages)
         if not self.budget.unrestricted_research and self.role != "research_lead":
             remaining = max(
@@ -814,6 +897,15 @@ class Guard(AgentMiddleware):
                             and calls == {item.tool_call_id for item in tail}
                         ):
                             messages.extend([previous, *tail])
+                            if (
+                                self.correction_requested
+                                and self.correction_requested()
+                                and any(call["name"] == "request_correction" for call in previous.tool_calls)
+                            ):
+                                # The accepted request says rebuilt reports "must finish before deciding".
+                                # They have: accepting it removed them, and this branch needs all four.
+                                # Without this the lead can keep waiting and never return a Decision.
+                                messages.append(HumanMessage(content=CORRECTION_FINISHED))
                         break
             tools = [
                 t
@@ -838,6 +930,8 @@ class Guard(AgentMiddleware):
                 for t in tools
                 if (t.get("name") if isinstance(t, dict) else t.name) in {"task", "request_correction"}
             ]
+        if note:
+            messages = [*messages, HumanMessage(content=note)]
         payload = {
             "messages": [m.model_dump() for m in messages],
             "system": request.system_message.model_dump() if request.system_message else None,
@@ -862,8 +956,8 @@ class Guard(AgentMiddleware):
                 raise ResearchLimit("Reviewed synthesis permits only one model dispatch")
             return self.budget.model(request_bytes, self.role, admit_only=admit_only)
 
-    def _wrap_model_call(self, request, handler):
-        messages, tools, payload = self._model_request(request)
+    def _wrap_model_call(self, request, handler, note=None):
+        messages, tools, payload = self._model_request(request, note)
         request_bytes = self.request_bytes(payload)
         # Keep compact size diagnostics in the ledger; full redacted payloads go to telemetry.
         groups = {}
@@ -941,6 +1035,9 @@ class Guard(AgentMiddleware):
                 response = ModelResponse(result=[message], structured_response=selected)
         except Exception as error:
             usage = getattr(getattr(error, "ai_message", None), "usage_metadata", None)
+            failure = classify(error) if self.checkpoint is not None else None
+            if failure is not None:
+                self._fail_model_call(failure, [usage] if usage else [], reserved, request_bytes)
             self.record_usage([usage] if usage else [], reserved)
             with self.budget.lock:
                 self.budget.failed = True
@@ -967,21 +1064,32 @@ class Guard(AgentMiddleware):
                     )
                 )
         usage = [m.usage_metadata for m in response.result if isinstance(m, AIMessage) and m.usage_metadata]
-        self.record_usage(usage, reserved)
-        self.trace("model.response", {"role": self.role, "response": response})
-        if any(
-            m.response_metadata.get("status", "completed") != "completed"
-            or m.response_metadata.get("incomplete_details")
+        incomplete = [
+            m.response_metadata
             for m in response.result
             if isinstance(m, AIMessage)
-        ):
+            and (
+                m.response_metadata.get("status", "completed") != "completed"
+                or m.response_metadata.get("incomplete_details")
+            )
+        ]
+        failure = unreadable(incomplete[0]) if incomplete and usage and self.checkpoint is not None else None
+        if failure is not None:
+            self.trace("model.response", {"role": self.role, "response": response})
+            self._fail_model_call(failure, usage, reserved, request_bytes)
+        self.record_usage(usage, reserved)
+        self.trace("model.response", {"role": self.role, "response": response})
+        if incomplete:
             self.budget.failed = True
             raise ResearchLimit("Model response incomplete; no executable decision")
         self.budget.check()
         return response
 
-    def record_usage(self, usage, reserved):
+    def record_usage(self, usage, reserved, *, charge=None, request_bytes=None):
         cfg = self.budget.cfg
+        if charge == NOTHING:
+            none = {"cache_creation": 0, "cache_read": 0}
+            usage = [{"input_tokens": 0, "output_tokens": 0, "input_token_details": none}]
         route = cfg.research_model(self.role)
         tokens_in = sum(u["input_tokens"] for u in usage)
         tokens_out = sum(u["output_tokens"] for u in usage)
@@ -993,6 +1101,9 @@ class Guard(AgentMiddleware):
 
         written, cached = cache_split(tokens_in, reported("cache_creation"), reported("cache_read"))
         cost = route.cost(tokens_in, tokens_out, written, cached) if usage else None
+        bounded = charge == BOUNDED
+        if bounded:
+            cost = reserved
         tokens = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         rates = {}
         if route.cache_priced:
@@ -1018,7 +1129,12 @@ class Guard(AgentMiddleware):
                         **rates,
                         "usage": tokens if usage else {},
                         "estimated_usd": cost,
-                        "note": (
+                        **({"charge_basis": BOUNDED, "request_bytes": request_bytes} if bounded else {}),
+                        "note": "Call may have been billed; charged its full pre-dispatch reservation"
+                        if bounded
+                        else "Provider rejected the call or never received it; nothing charged"
+                        if charge == NOTHING
+                        else (
                             "Configured budget ceilings per reported input category; no incentive discounts assumed"
                             if route.cache_priced
                             else "Configured budget ceilings; no cache-read or incentive discounts assumed"
@@ -2650,6 +2766,7 @@ class ResearchDesk:
                     self.reports,
                     self.final_context if role == "research_lead" else None,
                     self.correction_available if role == "research_lead" else None,
+                    (lambda: self.correction is not None) if role == "research_lead" else None,
                     checkpoint=checkpoint,
                 ),
             ],

@@ -11,6 +11,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from .models import dec, dt, dumps, now
 from .paper_dispatch import fingerprint
+from .research_accounting import close_stopped_run
 from .research_journal import Journal, JournalBusy
 from .research_manifest import load_manifest, prepare_manifest, run_directory
 from .research_runtime import control_snapshot
@@ -25,6 +26,17 @@ class ResearchPending(Exception):
         self.state = state
         self.stage = stage
         super().__init__(f"Research {reference['run_key']} is {state}")
+
+
+STOPPED_STATES = frozenset({"blocked", "terminal_review_required"})
+ENDED = frozenset(
+    {
+        WorkflowExecutionStatus.FAILED,
+        WorkflowExecutionStatus.CANCELED,
+        WorkflowExecutionStatus.TERMINATED,
+        WorkflowExecutionStatus.TIMED_OUT,
+    }
+)
 
 
 class TemporalTransport:
@@ -53,12 +65,7 @@ class TemporalTransport:
                 if exc.status == RPCStatusCode.NOT_FOUND:
                     return {**reference, "state": "history_unavailable", "stage": None}
                 raise
-            if description.status in {
-                WorkflowExecutionStatus.FAILED,
-                WorkflowExecutionStatus.CANCELED,
-                WorkflowExecutionStatus.TERMINATED,
-                WorkflowExecutionStatus.TIMED_OUT,
-            }:
+            if description.status in ENDED:
                 return {
                     **reference,
                     "state": "terminal_review_required",
@@ -69,6 +76,31 @@ class TemporalTransport:
 
         # A tick only starts or queries the workflow. It never waits for research to finish.
         return asyncio.run(asyncio.wait_for(check(), timeout=10))
+
+    def stop(self, reference):
+        """Cancel a blocked workflow. Return its ended status, or None while that is unconfirmed."""
+
+        async def end():
+            client = await Client.connect(self.address, namespace=self.namespace, tls=self.tls)
+            handle = client.get_workflow_handle(f"research:{reference['run_key']}")
+            description = await handle.describe()
+            if description.status == WorkflowExecutionStatus.RUNNING:
+                status = await handle.query(ResearchWorkflow.status)
+                if (
+                    description.raw_description.pending_activities
+                    or status.get("state") != "blocked"
+                    or {key: status.get(key) for key in reference} != reference
+                ):
+                    return None
+                await handle.cancel()
+                for _ in range(10):
+                    description = await handle.describe()
+                    if description.status != WorkflowExecutionStatus.RUNNING:
+                        break
+                    await asyncio.sleep(0.5)
+            return description.status.name.lower() if description.status in ENDED else None
+
+        return asyncio.run(asyncio.wait_for(end(), timeout=15))
 
 
 class TemporalResearchClient:
@@ -225,6 +257,28 @@ class TemporalResearchClient:
                 )
             raise ResearchPending(reference, status.get("state", "starting"), status.get("stage"))
         return self._verified_result(reference, manifest)
+
+    def close_stopped(self, reference):
+        """End a run that cannot continue and charge what its saved evidence supports.
+
+        Nothing is retried. Usage that cannot be proven keeps the full allowance charged
+        and stays unknown, which the funding gate refuses until an operator reconciles it.
+        """
+        if not valid_reference(reference):
+            raise ValueError("Invalid research reference")
+        key = reference["run_key"]
+        if self.store.get(key, "research_workflow") != reference:
+            raise ValueError("Stopped research has no matching frozen workflow")
+        if self.store.get(f"research_stage_receipt:{key}:commit", "research_stage_receipt") is not None:
+            raise ValueError("Committed research cannot be closed as stopped")
+        status = self.transport.stop(reference)
+        if status is None:
+            raise ResearchPending(reference, "closing")
+        self.store.put(key, {"reference": reference, "status": status}, "research_workflow_terminal")
+        try:
+            return close_stopped_run(self.cfg, self.cfg.database, self.root, reference)
+        except JournalBusy as exc:
+            raise ResearchPending(reference, "closing") from exc
 
     def authorize_resubmit(self, reference, proof):
         """Record one operator-verified same-ID retry after definitive non-dispatch."""

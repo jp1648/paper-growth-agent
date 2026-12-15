@@ -370,3 +370,35 @@ def test_approved_corrections_notify_once_even_when_returning_to_original_value(
     assert "BUY 10 ACME" in messages[2]
     assert store.get(original["id"], "telegram_notification") == original_notification
     assert broker.submits == 1
+
+
+@pytest.mark.parametrize("unknown", [False, True])
+def test_stopped_research_is_reported_once(env, monkeypatch, unknown):
+    service, broker, _ = env
+    store = service.store
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:fixture_token_only")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    stopped = {
+        "status": "failed",
+        "closed_symbol": "ACME",
+        "reason": "research stopped at correction:lead; closed",
+        "charged_usd": "1.08972475",
+        "unknown_total": unknown,
+    }
+    store.put("old", {**stopped, "key": "old", "at": now() - timedelta(days=1)}, "job")
+    notify_fills(store)
+    store.put("slot:ACME", {**stopped, "key": "slot:ACME", "at": now()}, "job")
+    store.put("slot:DONE", {"status": "complete", "key": "slot:DONE", "at": now()}, "job")
+    sent = []
+
+    def post(url, **kwargs):
+        sent.append(kwargs["json"]["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 7}})
+
+    monkeypatch.setattr("trader.notifications.httpx.post", post)
+    notify_fills(store)
+    notify_fills(store)
+    assert len(sent) == 1
+    assert "ACME" in sent[0] and "$1.09" in sent[0] and "correction:lead" in sent[0]
+    assert ("until it is reviewed" in sent[0]) is unknown
+    assert broker.submits == 0

@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import stat
+import threading
 from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -115,8 +116,17 @@ class ResearchCheckpoint:
         existing = bool((snapshot.config or {}).get("configurable", {}).get("checkpoint_id"))
         return agent.invoke(None if existing and resume else state, resolved)
 
-    def call(self, kind, role, identity, payload, handler, *, preflight=None):
-        """Replay a completed call, or pass pure local preflight before journaling."""
+    def pause(self, seconds):
+        """Wait between attempts without holding the journal; cancellation ends the wait."""
+        if (self.stop_event or threading.Event()).wait(seconds):
+            raise ResearchCancelled("Research activity cancelled before dispatch")
+
+    def call(self, kind, role, identity, payload, handler, *, preflight=None, lost=None):
+        """Replay a completed call, or pass pure local preflight before journaling.
+
+        ``lost`` settles a model call that an earlier process left without a saved
+        response. It must record the charge and return a result without sending anything.
+        """
         if self.desk is None:
             raise JournalError("Attach the research desk before dispatch")
         if not kind or not role or not identity:
@@ -145,9 +155,12 @@ class ResearchCheckpoint:
             try:
                 cached = self.journal.begin(key, request_hash, self.desk.checkpoint(), preflight=admission)
             except AmbiguousOperation as exc:
-                if kind != "model" or not self.journal.replayable_exchange(
-                    key, request_hash, self.desk.checkpoint()
-                ):
+                state = self.desk.checkpoint()
+                if kind == "model" and self.journal.replayable_exchange(key, request_hash, state):
+                    pass
+                elif kind == "model" and lost and self.journal.lost_exchange(key, request_hash, state):
+                    handler = lost
+                else:
                     raise PausedOperation(str(exc)) from exc
                 cached, replay_only = None, True
             if cached is not None:
