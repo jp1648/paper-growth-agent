@@ -11,6 +11,7 @@ from .models import dec, dt, dumps, now
 from .paper_dispatch import fingerprint
 from .research_journal import Journal
 from .research_manifest import load_manifest, run_directory
+from .research_retry import BOUNDED
 from .research_team import ROLES, role_output_tokens
 from .store import Store
 
@@ -81,6 +82,19 @@ def _prior_cost(budget, cfg, record):
         usage = event.get("usage")
         if event.get("estimated_usd") is None:
             all_known = False
+            continue
+        if "charge_basis" in event:
+            # A call that may have run keeps the ceiling reserved before dispatch, recomputed here.
+            if event["charge_basis"] != BOUNDED or usage or not _nonnegative_int(event.get("request_bytes")):
+                raise AccountingEvidenceError("Prior model usage is malformed")
+            expected = route.reserve(
+                event["request_bytes"],
+                role_output_tokens(cfg, event["stage"]),
+                cfg.research_reserve_bytes_per_token,
+            )
+            if dec(event["estimated_usd"]) != expected:
+                raise AccountingEvidenceError("Prior model cost differs from its reservation")
+            charged += expected
             continue
         if not isinstance(usage, dict) or not all(
             _nonnegative_int(usage.get(name)) for name in ("input_tokens", "output_tokens")

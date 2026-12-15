@@ -216,7 +216,9 @@ class Runner:
                 "at": now(),
                 "key": key,
                 "closed_symbol": job["state"]["symbol"],
-                "reason": f"research stopped at {stopped.stage or stopped.state}; closed without retry",
+                "charged_usd": receipt["settlement_usd"],
+                "unknown_total": receipt["unknown_total"],
+                "reason": f"research stopped at {stopped.stage or stopped.state}; closed",
             },
             "job",
         )
@@ -224,7 +226,7 @@ class Runner:
         return {"status": "stopped research closed", **result}
 
     def stopped_today(self):
-        # A failed paid run is not blindly retried: its symbol waits for the next market day.
+        # Its model calls already retried inside the run, so the symbol waits for the next market day.
         zone = ZoneInfo("America/New_York")
         today = now().astimezone(zone).date()
         return {

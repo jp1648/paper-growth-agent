@@ -257,6 +257,20 @@ class Journal:
                 and _same_state_except_elapsed(self._decode(*row[2:]), state)
             )
 
+    def lost_exchange(self, key, request_hash, state):
+        """Whether an earlier process left this exact call pending with no saved response."""
+        with self._lock:
+            db = self._connection()
+            row = db.execute(
+                "SELECT request_hash,status,state_type,state FROM operations WHERE key=?", (key,)
+            ).fetchone()
+            return bool(
+                row
+                and row[:2] == (request_hash, "pending")
+                and not self._has_provider_response(db, key)
+                and _same_state_except_elapsed(self._decode(*row[2:]), state)
+            )
+
     def exchange(self, key, request_hash, identifier, request, send, *, replay_only=False):
         """Save wire bytes before parsing; an unacknowledged send remains ambiguous."""
         with self._lock:

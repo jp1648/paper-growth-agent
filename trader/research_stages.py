@@ -15,11 +15,12 @@ from .models import Decision, dec, dumps, now
 from .observability import emit
 from .paper_dispatch import fingerprint, funding_gate
 from .research_checkpoint import PausedOperation, ResearchCancelled, ResearchCheckpoint
-from .research_journal import AmbiguousOperation, BindingMismatch, Journal, JournalError
+from .research_journal import AmbiguousOperation, BindingMismatch, Journal, JournalBusy, JournalError
 from .research_team import ROLES, Budget, ResearchDesk, ResearchLimit, ResearchStageYield
 from .research_workflow import (
     StageAmbiguous,
     StageBudgetError,
+    StageBusy,
     StageConfigurationError,
     cancellation_event,
     valid_receipt,
@@ -224,6 +225,8 @@ class ResearchStages:
                 if not valid_receipt(receipt) or not valid_transition(stage, receipt):
                     raise StageConfigurationError("Stage produced an invalid transition")
                 return self._save_receipt(store, stage, receipt)
+        except JournalBusy as exc:
+            raise StageBusy("Research run is still active elsewhere") from exc
         except (PausedOperation, AmbiguousOperation) as exc:
             raise StageAmbiguous("An external operation needs reconciliation") from exc
         except ResearchCancelled as exc:

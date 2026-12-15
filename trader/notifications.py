@@ -1,4 +1,4 @@
-"""Optional Telegram alerts for durable broker fill activities; never submit orders."""
+"""Optional Telegram alerts for broker fills and research that stopped; never submit orders."""
 
 import fcntl
 import hashlib
@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import httpx
 
-from .models import dt, dumps, now
+from .models import dec, dt, dumps, now
 
 
 def resolve_delivery(store, resolution):
@@ -92,11 +92,7 @@ def notify_fills(store):
                 identifier = f"{fill['id']}:correction:{revision_id}"
                 previous = store.get(identifier, "telegram_notification")
                 correction = True
-            if previous and (
-                previous["status"] != "retryable"
-                or previous.get("attempts", 1) >= 3
-                or now() < dt(previous["retry_at"])
-            ):
+            if not _may_send(previous):
                 continue
             text = (
                 f"PAPER TRADE FILL\n{fill['side'].upper()} {fill['qty']} {fill['symbol']} "
@@ -105,48 +101,78 @@ def notify_fills(store):
             if correction:
                 text = text.replace("PAPER TRADE FILL", "PAPER TRADE CORRECTION", 1)
                 text += "\nCurrent corrected broker record; this is not a new trade."
-            # Telegram has no sendMessage idempotency key; uncertain sends require review, not replay.
-            record = {
-                "status": "unknown",
-                "attempted_at": now(),
-                "fill_id": fill["id"],
-                "notification_id": identifier,
-                "revision_id": revision_id,
-                "attempts": (previous.get("attempts", 1) if previous else 0) + 1,
-            }
-            store.put(identifier, record, "telegram_notification")
-            try:
-                response = httpx.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    json={"chat_id": chat, "text": text},
-                    timeout=10,
-                    follow_redirects=False,
-                )
-                body = response.json()
-                if not isinstance(body, dict):
-                    raise TypeError("Invalid notification response")
-                if response.is_success and body.get("ok") is True:
-                    result = body.get("result")
-                    message_id = result.get("message_id") if isinstance(result, dict) else None
-                    if type(message_id) is not int or message_id <= 0:
-                        raise ValueError("Missing confirmed message ID")
-                    record.update(status="sent", message_id=message_id)
-                elif response.status_code == 429 and body.get("ok") is False:
-                    parameters = body.get("parameters", {})
-                    if not isinstance(parameters, dict):
-                        raise ValueError("Invalid retry parameters")
-                    delay = parameters.get("retry_after", 60)
-                    if type(delay) is not int or delay <= 0:
-                        raise ValueError("Invalid retry delay")
-                    delay = max(60, min(86400, delay))
-                    record.update(
-                        status="retryable" if record["attempts"] < 3 else "rejected",
-                        http_status=429,
-                        retry_at=now() + timedelta(seconds=delay),
-                    )
-                elif 400 <= response.status_code < 500 and body.get("ok") is False:
-                    record.update(status="rejected", http_status=response.status_code)
-            except (httpx.HTTPError, ValueError, TypeError, KeyError):
-                pass  # Never log a request URL: Telegram embeds its credential in the path.
-            store.put(identifier, record, "telegram_notification")
-            store.log("telegram_notification", record)
+            _deliver(
+                store, token, chat, identifier, text, previous, fill_id=fill["id"], revision_id=revision_id
+            )
+        for job in store.items("job"):
+            if not job.get("closed_symbol") or dt(job["at"]) < dt(enabled["at"]):
+                continue
+            identifier = f"research-stopped:{job['key']}"
+            previous = store.get(identifier, "telegram_notification")
+            if _may_send(previous):
+                _deliver(store, token, chat, identifier, stopped_text(job), previous, job_key=job["key"])
+
+
+def stopped_text(job):
+    lines = [
+        f"RESEARCH STOPPED\n{job['closed_symbol']}: {job['reason']}",
+        f"Charged: ${dec(job.get('charged_usd', 0)):.2f}. No order was placed. Not tried again until tomorrow.",
+    ]
+    if job.get("unknown_total"):
+        lines.append("The real cost is unproven, so new research is paused until it is reviewed.")
+    return "\n".join(lines)
+
+
+def _may_send(previous):
+    return not previous or (
+        previous["status"] == "retryable"
+        and previous.get("attempts", 1) < 3
+        and now() >= dt(previous["retry_at"])
+    )
+
+
+def _deliver(store, token, chat, identifier, text, previous, **identity):
+    # Telegram has no sendMessage idempotency key; uncertain sends require review, not replay.
+    record = {
+        "status": "unknown",
+        "attempted_at": now(),
+        "notification_id": identifier,
+        **identity,
+        "attempts": (previous.get("attempts", 1) if previous else 0) + 1,
+    }
+    store.put(identifier, record, "telegram_notification")
+    try:
+        response = httpx.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat, "text": text},
+            timeout=10,
+            follow_redirects=False,
+        )
+        body = response.json()
+        if not isinstance(body, dict):
+            raise TypeError("Invalid notification response")
+        if response.is_success and body.get("ok") is True:
+            result = body.get("result")
+            message_id = result.get("message_id") if isinstance(result, dict) else None
+            if type(message_id) is not int or message_id <= 0:
+                raise ValueError("Missing confirmed message ID")
+            record.update(status="sent", message_id=message_id)
+        elif response.status_code == 429 and body.get("ok") is False:
+            parameters = body.get("parameters", {})
+            if not isinstance(parameters, dict):
+                raise ValueError("Invalid retry parameters")
+            delay = parameters.get("retry_after", 60)
+            if type(delay) is not int or delay <= 0:
+                raise ValueError("Invalid retry delay")
+            delay = max(60, min(86400, delay))
+            record.update(
+                status="retryable" if record["attempts"] < 3 else "rejected",
+                http_status=429,
+                retry_at=now() + timedelta(seconds=delay),
+            )
+        elif 400 <= response.status_code < 500 and body.get("ok") is False:
+            record.update(status="rejected", http_status=response.status_code)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        pass  # Never log a request URL: Telegram embeds its credential in the path.
+    store.put(identifier, record, "telegram_notification")
+    store.log("telegram_notification", record)

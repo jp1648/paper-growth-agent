@@ -278,22 +278,30 @@ def test_server_cancel_waits_for_inflight_handler():
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("patched,attempts", [(True, 1), (False, 3)])
-def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch, patched, attempts):
+@pytest.mark.parametrize(
+    "generation,policy,seconds",
+    [
+        ("current", "RECOVERY_POLICY", 1800),
+        ("single attempt", "SINGLE_ATTEMPT_POLICY", 1800),
+        ("original", "RETRY_POLICY", 900),
+    ],
+)
+def test_exhausted_timeout_blocks_until_explicit_resume_with_versioned_policy(
+    monkeypatch, generation, policy, seconds
+):
     from temporalio.exceptions import ActivityError, RetryState, TimeoutError, TimeoutType
 
     import trader.research_workflow as module
 
     async def exercise():
         coordinator = ResearchWorkflow()
-        calls = []
+        calls, used = [], []
         blocked = asyncio.Event()
         resume = asyncio.Event()
 
         async def execute(name, request, **options):
             calls.append(request["stage"])
-            assert options["retry_policy"].maximum_attempts == attempts
-            assert options["start_to_close_timeout"].total_seconds() == (1800 if patched else 900)
+            used.append((options["retry_policy"], options["start_to_close_timeout"].total_seconds()))
             if len(calls) == 1:
                 timeout = TimeoutError(
                     "stage timeout", type=TimeoutType.START_TO_CLOSE, last_heartbeat_details=[]
@@ -315,7 +323,12 @@ def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch,
             await resume.wait()
             assert predicate()
 
-        monkeypatch.setattr(module.workflow, "patched", lambda name: patched)
+        markers = {
+            "current": {module.RECOVERY_PATCH, module.SINGLE_ATTEMPT_PATCH, module.STAGE_TIMEOUT_PATCH},
+            "single attempt": {module.SINGLE_ATTEMPT_PATCH, module.STAGE_TIMEOUT_PATCH},
+            "original": set(),
+        }[generation]
+        monkeypatch.setattr(module.workflow, "patched", lambda name: name in markers)
         monkeypatch.setattr(module.workflow, "execute_activity", execute)
         monkeypatch.setattr(module.workflow, "cancellation_reason", lambda: None)
         monkeypatch.setattr(module.workflow, "wait_condition", wait_condition)
@@ -336,6 +349,7 @@ def test_timeout_blocks_until_explicit_resume_with_versioned_policy(monkeypatch,
             "lead",
             "commit",
         ]
+        assert all(entry == (getattr(module, policy), seconds) for entry in used)
 
     asyncio.run(exercise())
 
