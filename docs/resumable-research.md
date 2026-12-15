@@ -43,6 +43,14 @@ in-flight operation finishes and saves its response before ownership is released
 The next operation is blocked. A hard process kill still leaves a potentially
 ambiguous operation to reconcile.
 
+A run that stops part-way no longer waits for an operator. On its next tick the
+executor cancels the blocked workflow, settles the reservation from saved evidence,
+marks the job failed and logs `research_stopped_closed`, so later research can start.
+Nothing is retried, and that symbol gets no new paid research until the next day.
+If usage cannot be proven, the full allowance stays charged and unknown, and the
+funding gate keeps refusing new research until an operator reconciles it. A run
+whose evidence does not match its record stays pending for review, as before.
+
 ## Frozen authority
 
 The manifest binds the original context, experiment, configuration, Python source

@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from trader.models import now
 from trader.research import build_graph
 from trader.research_client import ResearchPending
 from trader.runner import Runner
@@ -174,3 +175,74 @@ def test_a_stored_result_is_reused_without_a_funding_check(env, monkeypatch):
     service.store.put("slot:ACME", {"decision": {"symbol": "ACME"}}, "research_result")
     runner.research_batch("slot", "preopen", symbols=["ACME"])
     assert len(calls) == 1
+
+
+def pending_job(service, key="slot:ACME", symbol="ACME"):
+    state = {"run_key": key, "symbol": symbol}
+    service.store.put(key, {"status": "pending", "at": now(), "key": key, "state": state}, "job")
+
+
+def stopped_runner(service, monkeypatch, close, state="blocked"):
+    reference = {"run_key": "slot:ACME", "manifest_hash": "a" * 64}
+
+    def invoke(payload):
+        if payload["symbol"] == "ACME":
+            raise ResearchPending(reference, state, "correction:lead")
+        return WATCH
+
+    runner = durable_runner(service, monkeypatch, invoke)
+    runner.graph.research_client = SimpleNamespace(close_stopped=close)
+    monkeypatch.setattr("trader.runner.funding_gate", lambda store, cfg, current: None)
+    return runner, reference
+
+
+@pytest.mark.parametrize("state", ["blocked", "terminal_review_required"])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_stopped_run_is_closed_and_later_research_continues(env, monkeypatch, state, unknown):
+    service, _, _ = env
+    service.reconcile()
+    closed = []
+
+    def close(reference):
+        closed.append(reference)
+        return {"settlement_usd": "1.09", "unknown_total": unknown}
+
+    runner, reference = stopped_runner(service, monkeypatch, close, state)
+    pending_job(service)
+    assert runner.resume_pending_research() == {
+        "status": "stopped research closed",
+        "run_key": "slot:ACME",
+        "charged_usd": "1.09",
+        "unknown_total": unknown,
+    }
+    assert closed == [reference]
+    job = service.store.get("slot:ACME", "job")
+    assert job["status"] == "failed" and job["closed_symbol"] == "ACME"
+    assert runner.resume_pending_research() is None
+    # The failed paid run is not retried that day, in the same slot or a later one.
+    for slot in ("slot", "later"):
+        result = runner.research_batch(slot, "preopen", symbols=["ACME", "OTHER"])
+        assert result["pending"] is False
+        outcomes = {o["symbol"]: o for o in result["outcomes"]}
+        assert outcomes["ACME"]["status"] == "research stopped earlier today; not retried"
+        assert outcomes["OTHER"]["action"] == "WATCH"
+
+
+def test_active_run_is_never_closed(env, monkeypatch):
+    service, _, _ = env
+    runner, _ = stopped_runner(service, monkeypatch, lambda ref: pytest.fail("closed"), "running")
+    pending_job(service)
+    assert runner.resume_pending_research()["status"] == "research pending"
+    assert service.store.get("slot:ACME", "job")["status"] == "pending"
+
+
+def test_run_that_cannot_be_closed_stays_pending_for_review(env, monkeypatch):
+    service, _, _ = env
+
+    def close(reference):
+        raise ValueError("evidence differs")
+
+    runner, _ = stopped_runner(service, monkeypatch, close)
+    pending_job(service)
+    assert runner.resume_pending_research()["status"] == "research pending; review required"
+    assert service.store.get("slot:ACME", "job")["status"] == "pending"

@@ -7,6 +7,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from trader.research_client import TemporalTransport
 from trader.research_workflow import (
     ResearchActivities,
     ResearchWorkflow,
@@ -371,5 +372,40 @@ def test_pre_patch_history_replays_without_changing_retry_policy(monkeypatch, si
                     assert (await handle.result())["state"] == "complete"
                     history = await handle.fetch_history()
             await Replayer(workflows=[ResearchWorkflow]).replay_workflow(history)
+
+    asyncio.run(exercise())
+
+
+def test_transport_stops_only_a_blocked_workflow():
+    async def exercise():
+        started, release = Event(), Event()
+
+        def stage_handler(request):
+            started.set()
+            release.wait(10)
+            raise StageAmbiguous("unknown external outcome")
+
+        async with await WorkflowEnvironment.start_local() as env:
+            activities = ResearchActivities(stage_handler)
+            async with Worker(
+                env.client,
+                task_queue="research-stop",
+                workflows=[ResearchWorkflow],
+                activities=[activities.research_stage],
+            ):
+                reference = {"run_key": "paper:PG:stop", "manifest_hash": MANIFEST}
+                handle = await start_research_workflow(env.client, *reference.values(), "research-stop")
+                transport = TemporalTransport(
+                    env.client.service_client.config.target_host, env.client.namespace, "research-stop"
+                )
+                assert await asyncio.to_thread(started.wait, 10)
+                assert await asyncio.to_thread(transport.stop, reference) is None  # Still working.
+                release.set()
+                await wait_for(handle, "acquisition", "blocked")
+                other = {**reference, "manifest_hash": "b" * 64}
+                assert await asyncio.to_thread(transport.stop, other) is None
+                assert (await handle.query(ResearchWorkflow.status))["state"] == "blocked"
+                assert await asyncio.to_thread(transport.stop, reference) == "canceled"
+                assert await asyncio.to_thread(transport.stop, reference) == "canceled"
 
     asyncio.run(exercise())

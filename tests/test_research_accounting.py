@@ -8,7 +8,7 @@ import pytest
 from trader.config import Security, Settings
 from trader.models import dec, dumps, now
 from trader.paper_dispatch import fingerprint
-from trader.research_accounting import AccountingEvidenceError, close_expired_run
+from trader.research_accounting import AccountingEvidenceError, close_expired_run, close_stopped_run
 from trader.research_journal import Journal
 from trader.research_manifest import load_manifest, prepare_manifest, run_directory
 from trader.store import Store
@@ -309,3 +309,35 @@ def test_partial_final_publication_reconciles_but_cannot_gain_commit_receipt(tmp
     )
     with pytest.raises(StageConfigurationError, match="Accounting-closed"):
         engine({**reference, "stage": "commit"})
+
+
+def test_stopped_run_settles_before_its_time_limit_only_when_confirmed_stopped(tmp_path, monkeypatch):
+    cfg, root, reference = fixture_run(tmp_path, settings={"research_max_seconds": 3600})
+    during = now() - timedelta(minutes=30)
+    monkeypatch.setattr("trader.research_accounting.now", lambda: during)
+    with pytest.raises(AccountingEvidenceError, match="not expired"):
+        close_expired_run(cfg, cfg.database, root, reference)
+    receipt = close_stopped_run(cfg, cfg.database, root, reference)
+    assert receipt["status"] == "settled"
+    assert dec(receipt["settlement_usd"]) == dec("0.00009")
+
+
+def remove_reservation(cfg):
+    store = Store(cfg.database)
+    with store.db:
+        store.db.execute("DELETE FROM documents WHERE kind='research_spend'")
+    store.db.close()
+
+
+def test_stopped_run_without_reservation_is_free_only_with_an_empty_journal(tmp_path):
+    cfg, root, reference = fixture_run(tmp_path, pending_kind="none")
+    remove_reservation(cfg)
+    receipt = close_stopped_run(cfg, cfg.database, root, reference)
+    assert receipt == {"status": "settled", "unknown_total": False, "settlement_usd": dec(0)}
+
+
+def test_stopped_run_with_activity_but_no_reservation_needs_review(tmp_path):
+    cfg, root, reference = fixture_run(tmp_path)
+    remove_reservation(cfg)
+    with pytest.raises(AccountingEvidenceError, match="no durable reservation"):
+        close_stopped_run(cfg, cfg.database, root, reference)

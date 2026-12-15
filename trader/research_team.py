@@ -617,6 +617,15 @@ class NoHiddenSummaries(AgentMiddleware):
         return "SummarizationMiddleware"
 
 
+CORRECTION_FINISHED = (
+    "The correction cycle you requested is finished: the reports supplied above already include every rebuilt "
+    "report and the fresh critique. No further report will arrive and no further correction is available. "
+    "Review them, then return the final Decision now as the structured answer, not an interim status update. "
+    "Finishing is not acceptance: keep gaps that remain unresolved explicit, and use zero-quantity WATCH or "
+    "HOLD if they prevent a supported action."
+)
+
+
 class Guard(AgentMiddleware):
     def __init__(
         self,
@@ -626,6 +635,7 @@ class Guard(AgentMiddleware):
         reports=None,
         final_context=None,
         repair_available=None,
+        correction_requested=None,
         checkpoint=None,
         dispatch_limit=None,
     ):
@@ -633,6 +643,7 @@ class Guard(AgentMiddleware):
         self.reports = reports if reports is not None else {}
         self.final_context = final_context
         self.repair_available = repair_available
+        self.correction_requested = correction_requested
         self.checkpoint = checkpoint
         self.dispatch_limit = dispatch_limit
         self.running_tasks = set()
@@ -814,6 +825,15 @@ class Guard(AgentMiddleware):
                             and calls == {item.tool_call_id for item in tail}
                         ):
                             messages.extend([previous, *tail])
+                            if (
+                                self.correction_requested
+                                and self.correction_requested()
+                                and any(call["name"] == "request_correction" for call in previous.tool_calls)
+                            ):
+                                # The accepted request says rebuilt reports "must finish before deciding".
+                                # They have: accepting it removed them, and this branch needs all four.
+                                # Without this the lead can keep waiting and never return a Decision.
+                                messages.append(HumanMessage(content=CORRECTION_FINISHED))
                         break
             tools = [
                 t
@@ -2650,6 +2670,7 @@ class ResearchDesk:
                     self.reports,
                     self.final_context if role == "research_lead" else None,
                     self.correction_available if role == "research_lead" else None,
+                    (lambda: self.correction is not None) if role == "research_lead" else None,
                     checkpoint=checkpoint,
                 ),
             ],

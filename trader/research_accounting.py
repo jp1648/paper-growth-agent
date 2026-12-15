@@ -228,8 +228,37 @@ def _apply_receipt(store, cfg, reference, binding, receipt):
     return receipt
 
 
-def close_expired_run(cfg, store_path, root, reference):
-    """Close one expired durable reservation from saved bytes, without any network calls."""
+def close_stopped_run(cfg, store_path, root, reference):
+    """Close a run whose workflow is confirmed ended, so no stage can start again.
+
+    The journal lease still refuses to close while a stage is running.
+    """
+    store = Store(store_path)
+    try:
+        manifest = load_manifest(root, reference, cfg, store.scope)
+        reserved = store.db.execute(
+            "SELECT 1 FROM documents WHERE scope='global' AND kind='research_spend' "
+            "AND json_extract(body,'$.run_key')=? AND json_extract(body,'$.experiment_id')=?",
+            (reference["run_key"], store.scope),
+        ).fetchone()
+    finally:
+        store.db.close()
+    if reserved:
+        return close_expired_run(cfg, store_path, root, reference, stopped=True)
+    path = run_directory(root, reference["run_key"]) / "operations.sqlite"
+    if path.is_symlink():
+        raise AccountingEvidenceError("Existing private operation journal required")
+    if path.exists():
+        journal = Journal(path, manifest["binding"])
+        with journal.lease():
+            evidence = journal.accounting_evidence()
+        if evidence["prestate"] is not None or not evidence.get("no_activity"):
+            raise AccountingEvidenceError("Run has activity but no durable reservation")
+    return {"status": "settled", "unknown_total": False, "settlement_usd": dec(0)}
+
+
+def close_expired_run(cfg, store_path, root, reference, *, stopped=False):
+    """Close one expired or confirmed-stopped reservation from saved bytes, without network calls."""
     store = Store(store_path)
     try:
         manifest = load_manifest(root, reference, cfg, store.scope)
@@ -260,7 +289,8 @@ def close_expired_run(cfg, store_path, root, reference):
                 or record.get("config_sha256") != manifest["binding"]["config_sha256"]
                 or dt(record["started_at"]).astimezone(ZoneInfo("America/New_York")).date().isoformat()
                 != record.get("day")
-                or dt(record["started_at"]) + timedelta(seconds=cfg.research_max_seconds) > now()
+                or not stopped
+                and dt(record["started_at"]) + timedelta(seconds=cfg.research_max_seconds) > now()
             ):
                 raise AccountingEvidenceError("Durable reservation is not expired and unchanged")
             prestate = evidence["prestate"]
