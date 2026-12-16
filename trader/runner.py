@@ -110,12 +110,16 @@ class Runner:
             self.store.log("position_review_changed", {"issues": issues})
         self.store.put("position_review", {"at": now(), "issues": issues})
         self.store.backup()
-        try:
-            from .notifications import notify_fills
+        from . import notifications
 
-            notify_fills(self.store)
-        except Exception as error:  # noqa: BLE001 - notification failure must not stop monitoring
-            self.store.log("telegram_notification_failed", {"error_type": type(error).__name__})
+        for notify, subject in (
+            (notifications.notify_fills, self.store),
+            (notifications.notify_status, self.service),
+        ):
+            try:
+                notify(subject)
+            except Exception as error:  # noqa: BLE001 - notification failure must not stop monitoring
+                self.store.log("telegram_notification_failed", {"error_type": type(error).__name__})
         # Dashboard export is optional and cannot interrupt cancellation/reconciliation.
         try:
             from .dashboard import publish_snapshot

@@ -139,6 +139,22 @@ troubleshooting missed alerts. Repeated reconciliation never resends a recorded
 fill. Telegram credentials are redacted from telemetry; raw request URLs and
 provider error bodies are never journaled.
 
+### Budget warnings and daily summary
+
+The same chat also receives:
+
+- **Budget warnings**, once per approved budget and level: low (less than two
+  full runs left), used (less than one full run, so new research is refused),
+  expiring within three days, and expired. Money held for a run in progress is
+  not counted as spent.
+- **One summary per market day**, after the close and any weekly research, or at
+  8 pm New York time if research is still running. It lists trades, each research
+  decision with its first stated reason, any order outcome, cost and remaining
+  budget. Each summary covers the time since the last one delivered, so work
+  that finishes late appears the next day. The reasons are the model's own words.
+
+Both use the delivery rules above: an uncertain send is never repeated.
+
 ## Missing-monitor heartbeat drill
 
 Run only while trading is paused and the executor itself is healthy. Confirm
