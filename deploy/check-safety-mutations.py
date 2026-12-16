@@ -53,6 +53,16 @@ MUTATIONS = {
         'or not normalization_supported(self.reports["valuation"])',
         "or False",
     ),
+    "lead_price_above_value": (
+        "trader/research_team.py",
+        "if price is not None and dec(price) > dec(base):",
+        "if False:",
+    ),
+    "execution_price_above_value": (
+        "trader/service.py",
+        "if base_value is not None and decision.limit_price > dec(base_value):",
+        "if False:",
+    ),
     "activity_pagination_cycle": ("trader/alpaca.py", "if token in cursors:", "if False:"),
 }
 
@@ -93,6 +103,7 @@ def main():
                         "tests/test_loss_limits.py",
                         "tests/test_executor_owner.py",
                         "tests/test_adapters.py",
+                        "tests/test_rehearsal.py",
                         "tests/test_research_team.py::test_final_lead_cannot_override_normalization_gap",
                         "--junitxml=mutation.xml",
                     ],

@@ -430,6 +430,9 @@ class Service:
                         )
                         if claim_gaps(research.get("valuation", {})):
                             research_reasons.append("Valuation claim coverage is unreviewed or unresolved")
+                        base_value = research.get("valuation", {}).get("base_value")
+                        if base_value is not None and decision.limit_price > dec(base_value):
+                            research_reasons.append("Limit price is above the researched base value")
                     except (ValueError, TypeError):
                         research_reasons.append("Valuation claim coverage is invalid")
                     critique = research.get("critique")
