@@ -27,6 +27,7 @@ OPTIONAL_DEFAULTS = {
     "research_max_calculation_calls": None,
     "research_specialist_cost_usd": None,
     "research_specialist_turns": None,
+    "overnight_research_hour": None,
 }
 
 
@@ -139,6 +140,9 @@ class Settings(Model):
     event_debounce_minutes: int = Field(default=15, ge=1)
     price_trigger: Decimal = Field(default=Decimal("0.05"), gt=0)
     preopen_minutes: int = Field(default=45, ge=1)
+    # New York hour from which the evening before a session researches its opening plan.
+    # Unset keeps research in the last preopen_minutes before the open.
+    overnight_research_hour: int | None = Field(default=None, ge=18, le=23)
     model: str = "gpt-6.1-sol"
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     role_models: dict[

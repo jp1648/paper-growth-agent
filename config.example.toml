@@ -34,6 +34,9 @@ flovia_x_cache_hours = 4
 event_debounce_minutes = 15
 price_trigger = "0.05"
 preopen_minutes = 45
+# Uncomment to research the next session from this New York hour the evening before,
+# then carry out the plan at the open.
+# overnight_research_hour = 22
 model = "gpt-6.1-sol" # Default: business, valuation, and adversarial research.
 reasoning_effort = "medium"
 # Shared limits across the lead and all four specialists, per research run.

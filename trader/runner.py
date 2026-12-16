@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import fcntl
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from decimal import InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -36,10 +36,13 @@ class Runner:
             return True, "preopen candidate needs fresh entry evaluation"
         if dt(decision["next_review"]) <= now():
             return True, "review deadline"
-        news = self.service.data.news(symbol, reviewed.isoformat())
         # New external evidence can warrant research; price by itself only checks saved thresholds.
-        if any(reviewed < news_time(a) <= now() for a in news):
-            return True, "new news evidence"
+        # With overnight research, only a planned trade is worth a paid review before tonight's.
+        if self.cfg.overnight_research_hour is None or self.planned_trade(thesis):
+            since = self.evidence_at(thesis)
+            news = self.service.data.news(symbol, since.isoformat())
+            if any(since < news_time(a) <= now() for a in news):
+                return True, "new news evidence"
         quote = self.service.data.quote(symbol)
         if (
             quote.delayed
@@ -129,6 +132,55 @@ class Runner:
             self.store.log("dashboard_export_failed", {"error": safe_error(error)})
         return {"status": "reconciled", "at": now()}
 
+    @staticmethod
+    def planned_trade(thesis):
+        return (thesis.get("execution") or {}).get("status") == "deferred" and thesis["decision"][
+            "action"
+        ] not in {"HOLD", "WATCH"}
+
+    def evidence_at(self, thesis):
+        """When the evidence behind a thesis was collected; execution checks news from that moment."""
+        if self.cfg.overnight_research_hour is not None and self.planned_trade(thesis):
+            fetched = ((self.store.get(thesis["run_key"], "research_result") or {}).get("evidence", {})).get(
+                "fetched_at"
+            )
+            if fetched:
+                return min(dt(fetched), dt(thesis["reviewed_at"]))
+        return dt(thesis["reviewed_at"])
+
+    def overnight_session(self, local, days):
+        """Date of the session whose opening plan may be researched now, or None."""
+        hour = self.cfg.overnight_research_hour
+        if hour is None:
+            return None
+        date = local.date().isoformat()
+        if days and local.time() < time.fromisoformat(days[0]["open"]):
+            return date
+        if local.hour < hour:
+            return None
+        if days and (self.store.get(date + ":postclose", "job") or {}).get("status") != "complete":
+            return None  # Today's report comes first.
+        tomorrow = (local.date() + timedelta(days=1)).isoformat()
+        return tomorrow if self.service.broker.calendar(tomorrow, tomorrow) else None
+
+    def overnight_research(self, session, local):
+        slot = session + ":preopen"
+        if (self.store.get(slot, "job") or {}).get("status") == "complete":
+            return {"status": "cadence already handled"}
+        # A run's spending authority belongs to the New York day it starts on.
+        if (local + timedelta(seconds=self.cfg.research_max_seconds)).date() != local.date():
+            return {"status": "overnight research resumes after midnight"}
+        result = self.research_batch(slot, "preopen")
+        unfunded = any(
+            str(outcome.get("status", "")).startswith(("research funding unavailable", "daily model budget"))
+            for outcome in result["outcomes"]
+        )
+        if unfunded and local.date().isoformat() != session:
+            return result  # The daily allowance renews at midnight, before the session.
+        if not result.get("pending"):
+            self.store.put(slot, {"status": "complete", "at": now()}, "job")
+        return result
+
     def _tick(self, event):
         self.maintain()
         pending = self.resume_pending_research()
@@ -146,6 +198,14 @@ class Runner:
             from .paper_dispatch import dispatch
 
             return dispatch(self, study, clock, days[0] if days else None)
+        if (
+            study is None
+            and not self.service.kill_path.exists()
+            and current < dt(execution_end(self.store, self.cfg))
+        ):
+            session = self.overnight_session(local, days)
+            if session is not None:
+                return self.overnight_research(session, local)
         if not days:
             return {"status": "non-trading day; reconciled"}
         day = days[0]
@@ -187,7 +247,12 @@ class Runner:
         if phase == "postclose":
             report = daily_report(self.service)
             if local.weekday() == 4 and not self.service.kill_path.exists():
-                weekly = self.research_batch(date + ":weekly", "weekly")
+                # Overnight research already reviews every symbol before Monday's open.
+                weekly = (
+                    self.research_batch(date + ":weekly", "weekly")
+                    if self.cfg.overnight_research_hour is None
+                    else {}
+                )
                 if weekly.get("pending"):
                     return {"status": "weekly research pending", "report": report, "research": weekly}
                 self.store.log(
@@ -287,7 +352,13 @@ class Runner:
 
         def priority(symbol):
             attempted = self.store.get(symbol, "research_attempt") or {}
-            return symbol not in held, attempted.get("at", ""), symbol
+            # Symbols that can be traded come before those researched for comparison only.
+            return (
+                symbol not in held,
+                symbol in self.cfg.research_only_universe,
+                attempted.get("at", ""),
+                symbol,
+            )
 
         for symbol in sorted(symbols, key=priority):
             key = slot + ":" + symbol
@@ -306,14 +377,23 @@ class Runner:
                     and now() - dt(thesis["reviewed_at"]) < timedelta(hours=self.cfg.research_cache_hours)
                     and dt(thesis["decision"]["next_review"]) > now()
                     and not any(
-                        news_time(a) > dt(thesis["reviewed_at"])
-                        for a in self.service.data.news(symbol, thesis["reviewed_at"])
+                        news_time(a) > self.evidence_at(thesis)
+                        for a in self.service.data.news(symbol, self.evidence_at(thesis).isoformat())
                     )
                 )
+                if pending and self.cfg.overnight_research_hour is not None and self.planned_trade(thesis):
+                    # Executing uses up the plan, even when refused. Wait out wide opening
+                    # spreads or a price beyond the limit while the research is still fresh.
+                    waiting = self.service.evaluate(thesis["decision"])[0]
+                    if waiting:
+                        outcomes.append(
+                            {"symbol": symbol, "status": "planned trade waiting: " + "; ".join(waiting)}
+                        )
+                        continue
                 run_key = thesis["run_key"] if pending else key
                 cached = self.store.get(run_key, "research_result")
                 if not cached:
-                    if symbol in stopped:
+                    if symbol in stopped or (job or {}).get("closed_symbol"):
                         outcomes.append(
                             {"symbol": symbol, "status": "research stopped earlier today; not retried"}
                         )
