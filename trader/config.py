@@ -165,9 +165,6 @@ class Settings(Model):
     x_enabled: bool = False
     x_daily_calls: int = Field(default=6, ge=0, le=30)
     x_cache_hours: int = Field(default=4, ge=1, le=24)
-    flovia_x_enabled: bool = False
-    flovia_x_daily_calls: int = Field(default=6, ge=0, le=30)
-    flovia_x_cache_hours: int = Field(default=4, ge=1, le=24)
     sec_user_agent: str = ""
     input_cost_per_million: Decimal | None = Field(default=None, ge=0)
     output_cost_per_million: Decimal | None = Field(default=None, ge=0)

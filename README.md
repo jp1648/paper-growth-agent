@@ -84,11 +84,7 @@ uv run paper-agent reconcile             # Keep reconciling even while paused
 uv run paper-agent resume                # Requires successful reconciliation
 ```
 
-Use the supplied [systemd timer](deploy/paper-agent.timer), [finite-run service](deploy/paper-agent.service), and optional [stream service](deploy/paper-agent-streams.service), adjusting installation paths. On macOS, invoke `tick` from launchd or cron every minute:
-
-```cron
-* * * * * cd /absolute/path/to/trader && /absolute/path/to/trader/.venv/bin/paper-agent --config /absolute/path/to/trader/config.toml tick >> /absolute/path/to/paper-agent.log 2>&1
-```
+The deployed service runs `paper-agent listen` continuously; see [always-on deployment](docs/always-on.md). To schedule finite runs yourself instead, invoke `tick` every minute.
 
 Supply environment variables securely to the scheduler. Installing the Python package does not activate a scheduler. The deployed cloud environment uses systemd; do not start a second listener or timer for its account. The broker calendar controls sessions, holidays, daylight saving and early closes; the machine's cron timezone does not define market hours.
 

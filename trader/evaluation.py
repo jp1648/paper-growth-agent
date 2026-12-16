@@ -757,7 +757,6 @@ def run_suite(
                 **cfg.model_dump(),
                 "database": str(destination / "ledger.sqlite"),
                 "x_enabled": False,
-                "flovia_x_enabled": False,
                 "research_only_universe": {},
                 "research_max_cost_usd": cap,
                 "universe": {

@@ -91,184 +91,21 @@ def main(argv=None):
     comparison.add_argument("--baseline", required=True)
     comparison.add_argument("--candidate", required=True)
     comparison.add_argument("--output", required=True)
-    paper_analysis = sub.add_parser(
-        "analyze-paper-returns", help="Offline paired return diagnostics; no broker"
-    )
-    paper_analysis.add_argument("--input", required=True)
-    paper_analysis.add_argument("--output", required=True)
-    paper_observations = sub.add_parser(
-        "build-paper-observations", help="Offline economic NAV to paired returns; no broker"
-    )
-    paper_observations.add_argument("--input", required=True)
-    paper_observations.add_argument("--output", required=True)
-    paper_observations.add_argument("--benchmark-input")
-    paper_observations.add_argument("--benchmark-capture")
-    paper_comparison = sub.add_parser(
-        "compare-paper-inputs", help="Offline consistency check and recomputed SPY/QQQ comparisons"
-    )
-    paper_comparison.add_argument("--primary", required=True)
-    paper_comparison.add_argument("--secondary", required=True)
-    paper_comparison.add_argument("--output", required=True)
-    paper_bundle = sub.add_parser("build-paper-bundle", help="Offline draft evidence bundle; no activation")
-    paper_bundle.add_argument("--input", required=True)
-    paper_bundle.add_argument("--output", required=True)
     paper_schedule = sub.add_parser(
         "draft-paper-schedule", help="Offline calendar/rotation draft; no activation"
     )
     paper_schedule.add_argument("--input", required=True)
     paper_schedule.add_argument("--output", required=True)
-    benchmark = sub.add_parser(
-        "preview-benchmark-purchase", help="Offline hypothetical ETF purchase arithmetic"
-    )
-    benchmark.add_argument("--input", required=True)
-    cash_replay = sub.add_parser("model-paper-cash", help="Offline hypothetical cash replay")
-    cash_replay.add_argument("--input", required=True)
-    benchmark_ledger = sub.add_parser("build-benchmark-ledger", help="Offline hypothetical ETF ledger")
-    benchmark_ledger.add_argument("--input", required=True)
-    benchmark_ledger.add_argument("--output", required=True)
-    benchmark_ledger.add_argument("--capture", help="Validate all marks against a retained raw SIP capture")
-    inventory = sub.add_parser("reconcile-paper-marks", help="Offline inventory to common raw marks")
-    inventory.add_argument("capture")
-    inventory.add_argument("--input", required=True)
-    validate_prices = sub.add_parser("validate-daily-prices", help="Offline retained price integrity check")
-    validate_prices.add_argument("directory")
-    compare_prices = sub.add_parser("compare-daily-prices", help="Offline retained price revision comparison")
-    compare_prices.add_argument("before")
-    compare_prices.add_argument("after")
-    prices = sub.add_parser("capture-daily-prices", help="Retain raw historical SIP marks; no broker")
-    prices.add_argument("symbols", nargs="+")
-    prices.add_argument("--calendar", required=True, help="Retained broker calendar JSON")
-    prices.add_argument("--output-dir", required=True, help="New evidence directory")
-    actions = sub.add_parser(
-        "capture-corporate-actions", help="Read-only market-data evidence capture; no broker"
-    )
-    actions.add_argument("symbol")
-    actions.add_argument("--start", required=True, help="Inclusive processing date")
-    actions.add_argument("--end", required=True, help="Inclusive processing date")
-    actions.add_argument("--output-dir", required=True, help="New evidence directory; never overwritten")
-    validate_actions = sub.add_parser(
-        "validate-cash-dividends", help="Offline capture integrity and cash-field checks; no broker"
-    )
-    validate_actions.add_argument("directory")
-    compare_actions = sub.add_parser(
-        "compare-cash-dividends", help="Offline retained dividend revision comparison"
-    )
-    compare_actions.add_argument("before")
-    compare_actions.add_argument("after")
-    entitlement = sub.add_parser(
-        "audit-dividend-entitlements", help="Offline dividend receivable/payment arithmetic"
-    )
-    entitlement.add_argument("directory")
-    entitlement.add_argument("--input", required=True)
     args = parser.parse_args(argv)
     if args.command == "research":
         if args.testing and (not args.defer_execution or args.max_cost is None):
             parser.error("Research --testing requires --defer-execution and --max-cost")
         if args.max_cost is not None and not args.testing:
             parser.error("Research --max-cost requires --testing")
-    if args.command == "model-paper-cash":
-        from .paper_cash import replay
-
-        path = Path(args.input)
-        if path.stat().st_size > 16 * 1024 * 1024:
-            raise ValueError("Cash replay exceeds input limit")
-        print(dumps(replay(json.loads(path.read_text()))))
-        return 0
-    if args.command == "build-benchmark-ledger":
-        from .benchmark import build_file
-
-        print(dumps(build_file(args.input, args.output, capture=args.capture)))
-        return 0
-    if args.command == "preview-benchmark-purchase":
-        from .benchmark import preview
-
-        print(dumps(preview(json.loads(Path(args.input).read_text()))))
-        return 0
-    if args.command == "reconcile-paper-marks":
-        from .paper_observations import reconcile_marks
-
-        print(dumps(reconcile_marks(args.capture, json.loads(Path(args.input).read_text()))))
-        return 0
-    if args.command in {"validate-daily-prices", "compare-daily-prices"}:
-        from .price_capture import compare_prices, validate_prices
-
-        result = (
-            validate_prices(args.directory)
-            if args.command == "validate-daily-prices"
-            else compare_prices(args.before, args.after)
-        )
-        print(dumps(result))
-        return 0
-    if args.command == "build-paper-bundle":
-        from .paper_bundle import build_file
-
-        print(dumps(build_file(args.input, args.output)))
-        return 0
     if args.command == "draft-paper-schedule":
         from .paper_schedule import build_file
 
         print(dumps(build_file(args.input, args.output)))
-        return 0
-    if args.command == "compare-paper-inputs":
-        from .paper_observations import compare_inputs
-
-        print(dumps(compare_inputs(args.primary, args.secondary, args.output)))
-        return 0
-    if args.command == "build-paper-observations":
-        from .paper_observations import build_file
-
-        print(
-            json.dumps(
-                build_file(
-                    args.input,
-                    args.output,
-                    benchmark_input=args.benchmark_input,
-                    benchmark_capture=args.benchmark_capture,
-                ),
-                indent=2,
-            )
-        )
-        return 0
-    if args.command == "audit-dividend-entitlements":
-        from .dividends import audit_entitlements
-
-        print(dumps(audit_entitlements(args.directory, json.loads(Path(args.input).read_text()))))
-        return 0
-    if args.command == "compare-cash-dividends":
-        from .corporate_actions import compare_cash_dividends
-
-        print(dumps(compare_cash_dividends(args.before, args.after)))
-        return 0
-    if args.command == "validate-cash-dividends":
-        from .corporate_actions import validate_cash_dividends
-
-        print(dumps(validate_cash_dividends(args.directory)))
-        return 0
-    if args.command == "capture-daily-prices":
-        from .price_capture import capture_prices
-
-        provider = AlpacaData(Settings.load(args.config))
-        try:
-            print(
-                json.dumps(capture_prices(provider, args.symbols, args.calendar, args.output_dir), indent=2)
-            )
-            return 0
-        finally:
-            provider.client.close()
-    if args.command == "capture-corporate-actions":
-        from .corporate_actions import capture_actions
-
-        provider = AlpacaData(Settings.load(args.config))
-        try:
-            result = capture_actions(provider, args.symbol, args.start, args.end, args.output_dir)
-            print(json.dumps(result, indent=2))
-            return 0
-        finally:
-            provider.client.close()
-    if args.command == "analyze-paper-returns":
-        from .paper_analysis import analyze_file
-
-        print(json.dumps(analyze_file(args.input, args.output), indent=2))
         return 0
     if args.command == "evaluate-compare":
         from .evaluation import compare

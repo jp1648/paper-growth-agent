@@ -95,35 +95,7 @@ an unknown `x_discovery` operation. Do not delete reservations to retry.
 
 Saved evidence includes original text, timestamps, post URLs, and public metrics.
 It is untrusted, sampled discussion, not representative sentiment or a price feed.
-Flovia is no longer called by research; its historical evidence and blocks remain.
 [Official X recent-search guide](https://docs.x.com/x-api/posts/search/quickstart/recent-search).
-
-### X discussion through Flovia (legacy)
-
-Set `FLOVIA_KEY` in the private `.env` and `flovia_x_enabled = true` in config.
-Before the research workers start, two fixed searches fetch public cashtag discussion
-and contrary claims for the configured stock. Each is one recency-sorted page of
-at most 10 English posts from the last seven days, excluding reposts. Sources retain
-the original response (including provider attribution, post IDs and timestamps),
-query, retrieval time and stable operation ID. The catalyst and adversarial agents
-read these saved sources with `read_source` and cite original posts. They distinguish
-observed discussion from unverified claims and independently corroborated facts.
-No numeric sentiment score or claim of a measured change is fabricated from one sample.
-
-Defaults: four-hour cache, six X search attempts per UTC day across the experiment.
-X calls are serialized and journaled separately from model spend and portfolio returns.
-The status check requires accepted existing consent, available windows and **zero**
-purchased balance; a positive balance disables lookups to avoid paid fallback.
-Flovia has no documented per-call free-only flag: do not fund this Flovia account
-concurrently with lookups. Free capacity is not guaranteed by a status response.
-
-A refusal or ambiguous submission persistently pauses X requests in
-`flovia_control/blocked`; ambiguous operations remain in `flovia_x` with their IDs.
-Do not clear this state or create replacement operations until the original has
-been reconciled and the provider permits resuming. Provider outages leave explicit
-coverage gaps and do not stop SEC/news research. X availability never bypasses
-quote freshness, risk checks, or the trading pause. No background X polling is added:
-these snapshots run only during otherwise-authorized finite research runs.
 
 Research context bounds: older source-fetch tool replies are replaced only in the
 next model request by explicitly labeled 1200-character previews; graph history and
