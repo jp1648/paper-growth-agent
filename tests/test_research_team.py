@@ -955,7 +955,7 @@ def test_openai_responses_wire_contract_and_refusal(mode, model_id, monkeypatch,
         assert saved["content"] == original.content
 
 
-def test_context_shortens_only_old_source_results_without_mutating_history():
+def test_context_keeps_old_tool_results_identical_so_the_cached_prefix_is_reused():
     from trader.research_team import Guard
 
     old = ToolMessage(content="source-id " + ("x" * 65000), name="company_evidence", tool_call_id="old")
@@ -963,11 +963,7 @@ def test_context_shortens_only_old_source_results_without_mutating_history():
     latest = ToolMessage(content="y" * 12000, name="read_source", tool_call_id="latest")
     messages = [old, report, AIMessage(content="Next source"), latest]
     result = Guard.bounded_messages(messages)
-    assert len(result[0].content) < 1500
-    assert result[0].tool_call_id == "old"
-    assert result[1] is report and result[3] is latest
-    assert len(old.content) > 12000
-    assert "Re-read the original" in result[0].content
+    assert result[0] is old and result[1] is report and result[3] is latest
 
 
 @pytest.mark.parametrize(
@@ -2136,7 +2132,7 @@ def test_corrected_source_handoff_is_new_cited_bounded_and_page_exact():
     for identifier, content in (
         ("passage-first", "first"),
         ("passage-second", "second"),
-        ("passage-third", "ß" + "a" * 6500),
+        ("passage-third", "ß" + "a" * 8500),
         ("passage-uncited", "not cited"),
     ):
         desk.sources[identifier] = {
@@ -2956,7 +2952,8 @@ def test_source_pagination_advertises_complete_offsets_without_recomputation(kin
     while True:
         page = tool.invoke({"source_id": handle, "offset": offset})
         pieces.append(page["content"])
-        assert page["offset"] == offset and len(page["content"]) <= 6000
+        assert page["offset"] == offset
+        assert len(page["content"]) <= (8000 if page["next_offset"] is None else 6000)
         assert page["total_chars"] > 12000
         if not page["truncated"]:
             assert page["next_offset"] is None
@@ -3236,9 +3233,9 @@ def test_valuation_receives_live_budget_without_mutating_saved_history():
     assert "1 tool calls remain" in messages[-1].content
     assert len(messages) == 2
     guard.tool_calls = 22
-    messages, tools, _ = resumed._model_request(request)
+    messages, tools, payload = resumed._model_request(request)
     assert "0 tool calls remain" in messages[-1].content
-    assert tools == []
+    assert len(tools) == 3 and payload["tool_choice"] == "none"
     assert budget.tools == 63 and budget.models == 0
 
 

@@ -52,6 +52,19 @@ For a fresh news-triggered reassessment, the catalyst specialist can conclude th
 
 Engineering defaults per investigation: 24 model calls, 48 tool calls, 600 seconds, 180,000 bytes of model-request context, 3,000 maximum output tokens per call, and $5 estimated model spend. The lead and all specialists share these limits, including parallel calls. Tool/model checks enforce the deadline between steps; an in-flight HTTP operation can finish after the deadline, but no decision is accepted afterward. OpenAI request timeout is 180 seconds for valuation and lead synthesis, and 60 seconds for other specialists; automatic retries are off. Valuation allows longer annual-path reasoning and structured arguments (up to 12,000 output tokens). A read timeout after dispatch remains ambiguous and requires reconciliation; a longer timeout does not authorize replay or clear unknown spend.
 
+Each specialist can also have its own limits per phase (initial research or the
+correction round): `research_specialist_cost_usd`, `research_specialist_turns` and
+`research_max_calculation_calls`. Reaching one makes the specialist write its report
+from what it has; only the per-run limits stop a run. With the calculation limit set,
+arithmetic tools no longer use up lookup calls, so a valuation can still be computed
+after its reading is done.
+
+Input is most of the cost, so requests are kept identical from one call to the next:
+every finished tool step is marked for the provider's cache, old results are never
+shortened, and a specialist that must report keeps its tool list but may not call it.
+Valuation and adversarial specialists receive the complete pages earlier reports cited,
+up to 60,000 characters, instead of fetching them again.
+
 Before a model request, the budget uses the selected role’s token rates and reserves a conservative input allowance based on UTF-8 payload bytes plus framing overhead and the maximum output tokens. Returned token counts replace that reservation at configured price ceilings. Input ceilings must cover cache writes as well as uncached input; the shipped settings cover Standard short-context 12h writes and deliberately ignore cache-read/incentive savings. These remain estimates until provider reconciliation. Reverify ceilings for different models, context lengths, processing tiers or regional endpoints; this is an estimated guard, not a provider billing cap. Failed calls may be billed with unknown usage. Repeated runs also share `research_daily_cost_usd` (selected $5/day pilot, configurable, zero disables new research). Durable SQLite reservations prevent restarts or concurrent runs from silently resetting the daily allowance. Unknown usage/crashes retain conservative reservations. Dates are New York run-start dates; ongoing investigations stop before making another call after midnight. Reconciliation and reporting continue when the research cap is exhausted; the cap is an application estimate, not an OpenAI billing limit. Hidden summarizer model calls are disabled; excessive context fails closed instead of silently adding cost.
 
 The initial valuation tool discounts per-share annual cash flows and a terminal cash-flow multiple across three scenarios, using Decimal arithmetic. Assumptions remain model judgments. It is not a universal valuation method; unsupported businesses or insufficient evidence should be reported as gaps and cannot justify purchases. No general web browsing, paid transcript feed, automatic universe expansion, or external investor-relations crawler is included. SEC earnings exhibits are available only when filed; news is a bounded vendor feed. Coverage gaps must remain explicit.

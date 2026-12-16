@@ -24,6 +24,9 @@ OPTIONAL_DEFAULTS = {
     "cache_write_cost_per_million": None,
     "cached_input_cost_per_million": None,
     "research_reserve_bytes_per_token": 1,
+    "research_max_calculation_calls": None,
+    "research_specialist_cost_usd": None,
+    "research_specialist_turns": None,
 }
 
 
@@ -143,6 +146,10 @@ class Settings(Model):
     ] = Field(default_factory=dict)
     research_max_model_calls: int = Field(default=24, ge=5, le=100)
     research_max_tool_calls: int = Field(default=48, ge=4, le=200)
+    # Limits for one specialist in one phase (initial or correction). At a limit it must report, not fail.
+    research_max_calculation_calls: int | None = Field(default=None, ge=1, le=50)
+    research_specialist_cost_usd: Decimal | None = Field(default=None, gt=0)
+    research_specialist_turns: int | None = Field(default=None, ge=2, le=50)
     research_max_seconds: int = Field(default=600, ge=30, le=3600)
     research_max_input_bytes: int = Field(default=180000, ge=10000, le=500000)
     research_max_output_tokens: int = Field(default=3000, ge=256, le=12000)

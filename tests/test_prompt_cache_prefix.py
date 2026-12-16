@@ -42,7 +42,8 @@ def test_stable_context_is_marked_on_the_wire_and_budget_note_is_not():
 
     # Everything up to and including the marked message is identical on the next call.
     assert again[:2] == sent[:2]
-    assert str(again).count("prompt_cache_breakpoint") == 1
+    assert str(again).count("prompt_cache_breakpoint") == 2  # The context and the finished tool step.
+    assert again[-1]["content"] == "Runtime budget: 4 tool calls"
 
 
 def test_budget_note_alone_and_structured_content_are_left_alone():
