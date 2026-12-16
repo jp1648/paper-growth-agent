@@ -1,5 +1,5 @@
 from datetime import date, datetime, timedelta
-from decimal import InvalidOperation
+from decimal import ROUND_DOWN, ROUND_UP, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from .accounting import recent_turnover, remaining, reserved
@@ -57,6 +57,27 @@ def daily_loss(account, activities, calendar, at, fraction):
     except (KeyError, ValueError, TypeError, InvalidOperation, StopIteration) as error:
         result["error"] = f"Daily loss baseline unavailable: {type(error).__name__}"
     return result
+
+
+def is_protective_exit(decision):
+    return decision.side == "sell" and decision.exit_reason in {"risk", "thesis_invalid", "catalyst_failed"}
+
+
+def priced(decision, quote, tolerance):
+    """Price a trade from the live quote, never worse than the approved limit.
+
+    The approved limit is the most a purchase may pay or the least a sale may accept.
+    """
+    if decision.action not in {"BUY", "ADD", "REDUCE", "SELL"}:
+        return decision
+    cent = dec("0.01")
+    if decision.side == "buy":
+        live = (quote.ask * (1 + tolerance / 2)).quantize(cent, rounding=ROUND_DOWN)
+        price = min(decision.limit_price, max(live, quote.ask))
+    else:
+        live = (quote.bid * (1 - tolerance / 2)).quantize(cent, rounding=ROUND_UP)
+        price = max(decision.limit_price, min(live, quote.bid))
+    return decision.model_copy(update={"limit_price": price})
 
 
 def check(
@@ -137,11 +158,7 @@ def check(
         reasons.append("ADD requires a position")
     if any(o["symbol"] == decision.symbol for o in orders):
         reasons.append("Outstanding order already exists for this symbol")
-    protective_exit = decision.side == "sell" and decision.exit_reason in {
-        "risk",
-        "thesis_invalid",
-        "catalyst_failed",
-    }
+    protective_exit = is_protective_exit(decision)
     if (
         not protective_exit
         and settings.cooldown_hours > 0

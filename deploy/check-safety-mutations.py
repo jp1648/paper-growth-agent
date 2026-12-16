@@ -43,16 +43,27 @@ MUTATIONS = {
         "if isinstance(error, BrokerHistoryError) and not self.kill_path.exists():",
         "if False:",
     ),
-    "cached_normalization": (
-        "trader/service.py",
-        'research_reasons.append("Valuation normalization review is missing or unresolved")',
-        "pass",
-    ),
-    "lead_normalization": (
+    "purchase_rule_before_order": ("trader/service.py", "research_reasons.extend(", "list("),
+    "purchase_rule_after_research": (
         "trader/research_team.py",
-        'or not normalization_supported(self.reports["valuation"])',
-        "or False",
+        "        if objections:",
+        "        if False:",
     ),
+    "purchase_normalization": (
+        "trader/purchase.py",
+        "if not normalization_supported(valuation):",
+        "if False:",
+    ),
+    "purchase_claims": ("trader/purchase.py", "if unbounded_claims(valuation):", "if False:"),
+    "purchase_critic": ("trader/purchase.py", "if not review_complete(critique, sources):", "if False:"),
+    "purchase_margin": ("trader/purchase.py", "* (1 - margin)", "* 1"),
+    "purchase_price": ("trader/purchase.py", "if dec(limit_price) > limit:", "if False:"),
+    "never_above_approved": (
+        "trader/risk.py",
+        "price = min(decision.limit_price, max(live, quote.ask))",
+        "price = max(live, quote.ask)",
+    ),
+    "market_change": ("trader/service.py", "                if change:", "                if False:"),
     "activity_pagination_cycle": ("trader/alpaca.py", "if token in cursors:", "if False:"),
 }
 
@@ -85,6 +96,8 @@ def main():
                         "-m",
                         "pytest",
                         "-q",
+                        "tests/test_purchase.py",
+                        "tests/test_overnight_research.py",
                         "tests/test_risk.py",
                         "tests/test_execution.py",
                         "tests/test_live_readiness.py",

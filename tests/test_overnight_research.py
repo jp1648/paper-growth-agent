@@ -152,24 +152,104 @@ def test_planned_trade_waits_for_an_acceptable_market_instead_of_being_used_up(o
     assert broker.submits == 1 and model.calls == 1
 
 
-def test_news_after_the_evidence_was_collected_reviews_a_planned_trade(overnight):
-    service, _, data, model, runner, _ = overnight
+@pytest.mark.parametrize(
+    "ask,news,reviewed",
+    [("101", True, False), ("97.9", True, True), ("97.9", False, False), ("105", False, True)],
+)
+def test_planned_trade_is_reviewed_only_for_a_real_change(overnight, ask, news, reviewed):
+    _service, broker, data, model, runner, _ = overnight
     opened = planned(overnight)
-    data.news_items = [{"created_at": (opened - timedelta(hours=2)).isoformat()}]
+    data.ask, data.bid = dec(ask), dec(ask) - dec("0.01")
+    data.news_items = [{"created_at": (opened - timedelta(hours=2)).isoformat()}] if news else []
+    runner.tick()
+    assert model.calls == (2 if reviewed else 1)
+    # A price above the approved limit waits; it is not itself a reason to pay for research.
+    assert broker.submits == (0 if dec(ask) > 100 else 1)
+
+
+def test_order_pays_the_market_price_not_the_approved_maximum(overnight, decision):
+    service, _, _data, model, runner, _ = overnight
+    model.decision = decision.model_copy(update={"limit_price": dec("110")})
+    planned(overnight)
+    runner.tick()
+    (intent,) = service.store.items("intent")
+    assert intent["status"] == "submitted"
+    assert (intent["decision"]["limit_price"], intent["approved_limit_price"]) == ("100.25", "110")
+
+
+def test_settled_stock_is_not_researched_again_until_something_changes(overnight, decision, monkeypatch):
+    service, _, _, model, runner, at = overnight
+    review = datetime(2026, 11, 20, 10, tzinfo=NEW_YORK)
+    model.decision = decision.model_copy(
+        update={
+            "action": "WATCH",
+            "quantity": dec(0),
+            "limit_price": dec(0),
+            "holding_period_days": 0,
+            "next_review": review,
+        }
+    )
+    filings = []
+    monkeypatch.setattr(service, "filings_since", lambda symbol, since: filings)
+    done(service, "2026-10-21:postclose", "2026-10-22:postclose", "2026-10-23:postclose")
+    at("2026-10-21T22:01")
+    runner.tick()
+    at("2026-10-22T22:01")
+    assert runner.tick()["outcomes"] == [{"symbol": "ACME", "status": "no material trigger"}]
+    assert model.calls == 1
+    filings.append({"form": "8-K"})
+    at("2026-10-25T22:01")
     runner.tick()
     assert model.calls == 2
-    assert service.store.get("ACME", "thesis")["run_key"].startswith("2026-10-22:intraday:")
 
 
-def test_news_about_a_plan_without_a_trade_waits_for_tonight(overnight, decision):
-    _, broker, data, model, runner, _ = overnight
-    model.decision = decision.model_copy(
-        update={"action": "WATCH", "quantity": dec(0), "limit_price": dec(0), "holding_period_days": 0}
-    )
-    opened = planned(overnight)
-    data.news_items = [{"created_at": (opened - timedelta(hours=2)).isoformat()}]
-    runner.tick()
-    assert model.calls == 1 and broker.submits == 0
+@pytest.mark.parametrize("execution", ["rejected", "unfilled", "expired"])
+def test_planned_trade_that_never_happened_is_planned_again(overnight, execution, monkeypatch):
+    service, _broker, _, _model, runner, at = overnight
+    monkeypatch.setattr(service, "filings_since", lambda symbol, since: [])
+    planned(overnight)
+    thesis = service.store.get("ACME", "thesis")
+    if execution == "rejected":
+        thesis["execution"] = {"status": "rejected", "client_order_id": "x"}
+    elif execution == "unfilled":
+        thesis["execution"] = {"status": "submitted", "client_order_id": "x"}
+        service.store.put("x", {"status": "canceled", "filled_qty": "0"}, "order")
+    service.store.put("ACME", thesis, "thesis")
+    assert runner.unfinished_trade(thesis) is (execution != "expired")
+    at("2026-10-23T22:01")
+    assert runner.due("ACME", "preopen")[0]
+    if execution == "expired":
+        assert runner.unfinished_trade(thesis)
+
+
+def test_free_screen_orders_paid_research_and_skips_expensive_stocks(overnight, monkeypatch):
+    service, _, _, _, runner, at = overnight
+    service.cfg.research_screen_ratio = dec("0.8")
+    service.cfg.universe = {name: Security(sector=name, cik="3") for name in ("AAA", "BBB", "CCC", "DDD")}
+    estimates = {"AAA": "0.9", "BBB": "1.6", "CCC": "0.5"}
+    asked = []
+
+    def baseline(symbol, price):
+        asked.append(symbol)
+        if symbol == "DDD":
+            raise RuntimeError("SEC outage")
+        return {"available": True, "value_to_price": estimates[symbol]}
+
+    monkeypatch.setattr(service, "baseline", baseline)
+    at("2026-10-21T22:01")
+    researched = []
+
+    def stop(payload):
+        researched.append(payload["symbol"])
+        raise RuntimeError("stop before any paid work")
+
+    monkeypatch.setattr(runner.graph, "invoke", stop)
+    outcomes = {o["symbol"]: o.get("status") for o in runner.research_batch("night", "preopen")["outcomes"]}
+    assert researched == ["BBB", "AAA"]
+    assert outcomes["CCC"] == "not researched: estimated value is 0.5 times the price"
+    assert outcomes["DDD"].startswith("not researched: ")
+    runner.research_batch("night", "preopen")
+    assert asked == ["AAA", "BBB", "CCC", "DDD"]  # Screened once a night.
 
 
 def test_tradable_symbols_are_researched_before_comparison_only_symbols(overnight):

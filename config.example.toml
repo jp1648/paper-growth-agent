@@ -18,6 +18,7 @@ cooldown_hours = 24
 price_tolerance = "0.005"
 max_spread_fraction = "0.005" # Spread / midpoint; engineering limit, not a validated strategy parameter.
 max_quote_participation = "0.10" # At most 10% of displayed executable-side size; not guaranteed liquidity.
+buy_margin_of_safety = "0.15" # Discount to researched value required before any purchase.
 max_order_equity = "0.02" # Maximum notional per order / account equity; no automatic slicing.
 fee_buffer = "1"
 quote_max_age_seconds = 60
@@ -34,6 +35,8 @@ preopen_minutes = 45
 # Uncomment to research the next session from this New York hour the evening before,
 # then carry out the plan at the open.
 # overnight_research_hour = 22
+# Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
+# research_screen_ratio = "0.8"
 model = "gpt-6.1-sol" # Default: business, valuation, and adversarial research.
 reasoning_effort = "medium"
 # Shared limits across the lead and all four specialists, per research run.

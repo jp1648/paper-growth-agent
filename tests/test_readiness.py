@@ -65,6 +65,7 @@ def test_new_news_prevents_deferred_execution_without_budget(env, decision):
     graph.invoke({"symbol": "ACME", "run_key": "preopen", "research_only": True})
     service.cfg.research_daily_cost_usd = dec(0)
     data.news_items = [{"created_at": (AT + timedelta(seconds=1)).isoformat()}]
+    data.ask = dec("103")
     Runner(service, graph).research_batch("open", "intraday")
     assert broker.submits == 0
 

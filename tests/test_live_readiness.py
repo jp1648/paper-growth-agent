@@ -34,9 +34,10 @@ def test_direct_service_rechecks_news_for_cached_research(env, decision):
     graph = build_graph(service, FixtureTeam(decision))
     graph.invoke({"symbol": "ACME", "run_key": "cached", "research_only": True})
     data.news_items = [{"created_at": (AT + timedelta(seconds=1)).isoformat()}]
+    data.ask = dec("103")
     result = service.execute(decision, "cached")
     assert result["status"] == "rejected"
-    assert "New news requires research review" in result["reasons"]
+    assert "new news evidence and a 3.0% price move since research" in result["reasons"]
     assert broker.submits == 0
 
 
@@ -271,7 +272,7 @@ def test_future_evidence_cache_is_not_reused(env, monkeypatch):
     monkeypatch.setattr("trader.evidence.now", lambda: AT)
     service.store.put(
         "ACME",
-        {"sec_schema": 8, "fetched_at": (AT + timedelta(hours=1)).isoformat(), "sources": []},
+        {"sec_schema": 9, "fetched_at": (AT + timedelta(hours=1)).isoformat(), "sources": []},
         "evidence_cache",
     )
     provider = EvidenceProvider(service.cfg, service.store, data)
@@ -432,9 +433,10 @@ def test_news_changed_after_evidence_collection_blocks_cached_execution(env, dec
             "updated_at": changed,
         }
     ]
+    data.ask = dec("103")
     result = service.execute(decision, "cached-news")
     assert result["status"] == "rejected"
-    assert "New news requires research review" in result["reasons"]
+    assert "new news evidence and a 3.0% price move since research" in result["reasons"]
     assert broker.submits == 0
 
 
@@ -459,6 +461,7 @@ def test_later_news_page_failure_blocks_execution(env, decision, monkeypatch):
     monkeypatch.setenv("ALPACA_PAPER_SECRET_KEY", "fixture-secret")
     adapter = AlpacaData(service.cfg, httpx.Client(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(data, "news", adapter.news)
+    data.ask = dec("103")
     with pytest.raises(httpx.HTTPStatusError):
         service.execute(decision, "news-outage")
     assert len(pages) == 2

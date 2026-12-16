@@ -12,6 +12,7 @@ import httpx
 
 from .models import dec, dt, dumps, news_time, now
 from .observability import traced
+from .screen import is_annual
 
 
 class EvidenceTooLarge(ValueError):
@@ -39,6 +40,21 @@ class FilingText(HTMLParser):
     def handle_data(self, data):
         if not self.hidden:
             self.parts.append(data)
+
+
+def recent_and_annual(records, today):
+    """The 12 newest records, plus the last four annual figures if quarterly reports pushed them out."""
+    records = sorted(
+        (r for r in records if r.get("filed", "") < today),
+        key=lambda r: (r.get("filed", ""), r.get("end", "")),
+        reverse=True,
+    )
+    years = {}
+    for record in records:
+        if is_annual(record):
+            years.setdefault(record["end"], record)
+    kept = records[:12]
+    return kept + [years[end] for end in sorted(years, reverse=True)[:4] if years[end] not in kept]
 
 
 def _recent_filings(recent, cutoff):
@@ -124,7 +140,7 @@ class EvidenceProvider:
             cached = self.store.get(symbol, "evidence_cache")
             if (
                 cached
-                and cached.get("sec_schema") == 8
+                and cached.get("sec_schema") == 9
                 and not fresh
                 and timedelta(0)
                 <= started_at - dt(cached["fetched_at"])
@@ -206,15 +222,7 @@ class EvidenceProvider:
                         if tag in tags and namespace == expected:
                             namespaces[tag] = namespace
                             values[tag] = {
-                                unit: sorted(
-                                    [
-                                        v
-                                        for v in records
-                                        if v.get("filed", "") < started_at.date().isoformat()
-                                    ],
-                                    key=lambda x: (x.get("filed", ""), x.get("end", "")),
-                                    reverse=True,
-                                )[:12]
+                                unit: recent_and_annual(records, started_at.date().isoformat())
                                 for unit, records in entry["units"].items()
                             }
                 if not values:
@@ -273,7 +281,7 @@ class EvidenceProvider:
                 }
             )
         bundle = {
-            "sec_schema": 8,
+            "sec_schema": 9,
             "symbol": symbol,
             "fetched_at": started_at.isoformat(),
             "sources": sources,

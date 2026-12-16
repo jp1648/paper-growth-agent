@@ -459,7 +459,7 @@ class TeamModel(BaseChatModel):
                         "financial_period_end": "2025-12-31",
                         "growth_rates": ["0", ".1", ".2"],
                         "discount_rate": ".1",
-                        "terminal_multiples": ["10", "15", "20"],
+                        "terminal_multiples": ["20", "25", "30"],
                         "years": 3,
                     },
                 )

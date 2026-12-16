@@ -88,9 +88,11 @@ The deployed service runs `paper-agent listen` continuously; see [always-on depl
 
 Supply environment variables securely to the scheduler. Installing the Python package does not activate a scheduler. The deployed cloud environment uses systemd; do not start a second listener or timer for its account. The broker calendar controls sessions, holidays, daylight saving and early closes; the machine's cron timezone does not define market hours.
 
-Default cadence: reconcile every minute; research before open; check triggers every 15 minutes during the session; targeted checks on new news; daily report at least 16 minutes after close; deeper research and behavior review Friday after close. Streams only provide wake-up hints. Accounting always comes from REST reconciliation. Reconnects trigger reconciliation; downtime is recorded without fictitious backfilled monitoring.
+Default cadence: reconcile every minute; research before open; check triggers every 15 minutes during the session; daily report at least 16 minutes after close; deeper research and behavior review Friday after close. Streams only provide wake-up hints. Accounting always comes from REST reconciliation. Reconnects trigger reconciliation; downtime is recorded without fictitious backfilled monitoring.
 
 The kill switch pauses new orders and attempts cancellation. Cancellation can race with a fill. It does **not** liquidate positions. To close a position explicitly, submit a separately documented SELL decision using `execute decision.json --intent-key ...`; the same risk rules apply.
+
+See [how the agent decides and trades](docs/how-it-trades.md) for each step and its reason.
 
 ## Engineering defaults
 
@@ -111,6 +113,7 @@ These are initial experiment controls, **not optimized investment parameters**:
 | Estimated model spend per investigation | $5 |
 | Suggested estimated daily model spend | $10 (0 disables research) |
 | Halt bulletin maximum age | 180 seconds |
+| Required discount to researched value | 15% |
 | Order expiration | DAY; request cancellation after 30 minutes |
 
 US-listed common stocks only, long only, whole-share orders, limit orders of at least $1, regular sessions only. No leverage, shorts, options, crypto, fractional orders or extended-hours execution. The configured universe is an operator-reviewed allowlist; Alpaca's broad `us_equity` asset class alone does not identify common stocks.

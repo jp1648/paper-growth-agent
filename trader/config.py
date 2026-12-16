@@ -28,6 +28,7 @@ OPTIONAL_DEFAULTS = {
     "research_specialist_cost_usd": None,
     "research_specialist_turns": None,
     "overnight_research_hour": None,
+    "research_screen_ratio": None,
 }
 
 
@@ -123,6 +124,8 @@ class Settings(Model):
     price_tolerance: Decimal = Field(default=Decimal("0.005"), ge=0, le=Decimal("0.05"))
     max_spread_fraction: Decimal = Field(default=Decimal("0.005"), gt=0, le=Decimal("0.05"))
     max_quote_participation: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
+    # Discount to researched value required before any purchase.
+    buy_margin_of_safety: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
     max_order_equity: Decimal = Field(default=Decimal("0.02"), gt=0, le=1)
     fee_buffer: Decimal = Field(default=Decimal(1), ge=0)
     quote_max_age_seconds: int = Field(default=60, ge=1, le=300)
@@ -143,6 +146,8 @@ class Settings(Model):
     # New York hour from which the evening before a session researches its opening plan.
     # Unset keeps research in the last preopen_minutes before the open.
     overnight_research_hour: int | None = Field(default=None, ge=18, le=23)
+    # Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
+    research_screen_ratio: Decimal | None = Field(default=None, gt=0, le=5)
     model: str = "gpt-6.1-sol"
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     role_models: dict[

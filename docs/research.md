@@ -97,14 +97,10 @@ Saved evidence includes original text, timestamps, post URLs, and public metrics
 It is untrusted, sampled discussion, not representative sentiment or a price feed.
 [Official X recent-search guide](https://docs.x.com/x-api/posts/search/quickstart/recent-search).
 
-Research context bounds: older source-fetch tool replies are replaced only in the
-next model request by explicitly labeled 1200-character previews; graph history and
-the original evidence remain unchanged. The most recent tool batch and specialist
-reports remain intact. Long evidence passages in specialist initial context are
-also previews, retrievable with read_source. Each specialist has ten tool calls,
-then tools are removed and it must return a structured report with evidence gaps.
-The shared 48-tool, model-call, time and dollar guards still apply. A bounded report
-is not proof that the evidence is sufficient to trade.
+Long evidence passages in a specialist's opening context are previews; `read_source`
+returns the original. Old tool results are never shortened. When a specialist runs out of
+calls it must return its report with the remaining gaps stated. A bounded report is not
+proof that the evidence is sufficient to trade.
 
 Structured claim coverage uses the runtime-only `runtime-claims-coverage-v1`
 completion contract inside the existing valuation normalization review. The four
@@ -112,8 +108,9 @@ fixed categories are common shares, preferred/convertible claims, legacy awards,
 and noncontrolling interests. Supported treatment requires retained original SEC
 citations, a treatment explanation, and a point date for common shares; these
 checks establish neither semantic support nor correct economic treatment.
-Unread, undisclosed or unsupported claims remain valid incomplete research and
-block BUY/ADD even when a model clears its global gap flag. Legacy reports lacking
+Unread claims block BUY/ADD even when a model clears its global gap flag. Undisclosed
+or unsupported claims block it unless an `open_items` entry names the claim and states a
+supported worst case, which lowers the [purchase limit](how-it-trades.md). Legacy reports lacking
 coverage remain unreviewed; cached execution uses the same boundary. The existing
 single model-requested correction may repair valuation and rebuild its critic
 without resetting budgets. Compact claim gaps are propagated into that existing

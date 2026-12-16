@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validat
 
 D = Decimal
 ZERO = D("0")
+NEWS_TRIGGER = "new news evidence"
 PAPER_URL = "https://paper-api.alpaca.markets"
 TERMINAL = {"filled", "canceled", "expired", "rejected", "replaced"}
 

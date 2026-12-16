@@ -67,7 +67,7 @@ def test_legacy_unverified_cache_is_refetched(env, monkeypatch):
     legacy["sec_schema"] = 4
     source.store.put("ACME", legacy, "evidence_cache")
     bundle = source.get("ACME")
-    assert bundle["sec_schema"] == 8
+    assert bundle["sec_schema"] == 9
     assert bundle["sources"][0]["content"]["cik"] == "0000000001"
 
 
@@ -315,7 +315,7 @@ def test_fetch_keeps_verified_same_day_filing_but_excludes_date_only_facts(env, 
     assert [s["published_at"] for s in bundle["sources"] if s["id"].startswith("news-")] == [
         (AT - timedelta(seconds=1)).isoformat()
     ]
-    assert source.store.get("ACME", "evidence_cache")["sec_schema"] == 8
+    assert source.store.get("ACME", "evidence_cache")["sec_schema"] == 9
 
 
 @pytest.mark.parametrize("offset,expected", [(-1, 1), (1, 0)])
@@ -375,7 +375,7 @@ def test_old_schema_cache_refreshes_to_retain_allocated_compensation(env, monkey
 
     monkeypatch.setattr(source, "request", request)
     bundle = source.get("ACME", fresh=False)
-    assert bundle["sec_schema"] == 8 and len(requests) == 2
+    assert bundle["sec_schema"] == 9 and len(requests) == 2
     content = bundle["sources"][0]["content"]
     assert content["facts"]["AllocatedShareBasedCompensationExpense"]["USD"][0]["val"] == 25
     assert content["fact_taxonomies"]["AllocatedShareBasedCompensationExpense"] == "us-gaap"
@@ -385,7 +385,7 @@ def test_old_schema_cache_refreshes_to_retain_allocated_compensation(env, monkey
         source, "fetch", lambda symbol: pytest.fail("Upgraded fresh cache should be reusable")
     )
     cached = source.get("ACME", fresh=False)
-    assert cached["sec_schema"] == 8
+    assert cached["sec_schema"] == 9
     assert cached["sources"][0]["content"] == content
 
 
@@ -410,7 +410,7 @@ def test_productive_assets_retained_as_original_tag_without_alias(env, monkeypat
     assert original["facts"]["PaymentsToAcquireProductiveAssets"]["USD"][0]["val"] == 100
     assert original["fact_taxonomies"]["PaymentsToAcquireProductiveAssets"] == "us-gaap"
     assert "PaymentsToAcquirePropertyPlantAndEquipment" not in original["facts"]
-    assert bundle["sec_schema"] == 8
+    assert bundle["sec_schema"] == 9
 
 
 @pytest.mark.parametrize("form", ["FWP", "424B2", "DEF 14A", "DEF 14A/A"])
@@ -498,7 +498,7 @@ def test_previous_form_filter_cache_is_refetched(env, monkeypatch):
     legacy = source.fetch("ACME")
     legacy["sec_schema"] = 7
     source.store.put("ACME", legacy, "evidence_cache")
-    assert source.get("ACME")["sec_schema"] == 8
+    assert source.get("ACME")["sec_schema"] == 9
 
 
 def test_full_verified_filing_index_preserves_old_plan_with_bounded_preview(env, monkeypatch):

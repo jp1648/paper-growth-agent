@@ -34,7 +34,7 @@ from langsmith import tracing_context
 from pydantic import BaseModel, Field, TypeAdapter
 
 from .alpaca import safe_error
-from .claims import ClaimEvidenceError, ClaimsCoverage, claim_gaps, validate_claim_coverage
+from .claims import ClaimEvidenceError, ClaimsCoverage, OpenItem, validate_claim_coverage
 from .config import cache_split
 from .evidence import SEC_MAX_RESPONSE_BYTES, EvidenceTooLarge
 from .financials import (
@@ -51,15 +51,15 @@ from .financials import (
     annual_forecast_bridge,
     capital_expenditure_selection,
     cash_flow_diagnostics,
-    normalization_supported,
     normalized_cash_flow,
     operating_forecast_bridge,
     validate_finite_cash_adjustments,
     valuation_components,
     valuation_diagnostics,
 )
-from .models import Decision, Model, dec, dt, dumps, now
+from .models import NEWS_TRIGGER, Decision, Model, dec, dt, dumps, now
 from .observability import TracePersistenceError, emit, traced
+from .purchase import purchase_limit, purchase_objections, unbounded_claims
 from .research_projection import project_revision_history, share_context_fields
 from .research_retry import (
     BOUNDED,
@@ -73,6 +73,7 @@ from .research_retry import (
     classify,
     unreadable,
 )
+from .screen import baseline_valuation
 from .spending import DailyReservation
 from .x_api import XDiscovery
 
@@ -145,6 +146,7 @@ class NormalizationReview(Model):
 
 class Valuation(Model):
     normalization_review: NormalizationReview | None = None
+    open_items: list[OpenItem] = Field(default_factory=list, max_length=8)
     calculation_id: str | None
     bear_value: str | None
     base_value: str | None
@@ -226,39 +228,27 @@ ROLES = {
     "valuation": (
         Valuation,
         (
-            "Use business and catalyst findings. Before scenarios, inspect decision-material ownership/financing questions from business financial_health and missing_information against cited originals: resolve them, justify a conditional quantitative bound, or retain a gap. Reuse exact source IDs and retained arithmetic; verify disputed inputs without repeating unchanged sums or navigation. Inspect MD&A cash-flow/liquidity, tax, equity-plan footnotes and award/financing notes before choosing the dated denominator, common-owner cash flow and future-service compensation. Reconcile plan-table scope with award notes; unretrieved incorporated terms remain gaps, not a reason to chase unavailable evidence indefinitely. For unexplained Other/residual movements, search descriptive variants in management discussion, not just row labels; use returned offsets. Reconcile signed comparison-year movements and tax, residual, compensation and noncommon claims before scenarios. Then calculate the main and material alternatives together and inspect sensitivity; do not model a historical proxy just to reserve calls. Call value_scenarios with explicitly "
-            "justified cash-flow assumptions. Supply financial_source_id and financial_period_end from original "
-            "structured facts: matched annual USD operating cash flow, USD capex and diluted weighted-average shares "
-            "from one coherent filing accession/date/form. Do not mix amended and older facts. "
-            "Without normalization_bridge, cash_flow_per_share must equal (CFO-capex)/shares rounded to six decimals. "
-            "For an explicit equity normalization bridge, source SBC is deducted once as the default cash-equivalent compensation proxy. An explicit compensation_policy replaces that deduction with annual_cash_usd for FUTURE service only, with retained evidence, rationale and legacy_award_treatment. Reconcile existing awards separately: never also deduct their remaining accounting expense, future-service cost, gross dilution and offsetting repurchases for the same claim. New-grant quantities and grant-date values can anchor a conditional replacement policy; they are not verified future cash costs. "
-            "Provide four core annual USD adjustments (cash_taxes, working_capital, capital_expenditure, net_borrowing), each with rationale and retained evidence, including justified zeros. At most one additional financial_asset_reinvestment adjustment may express signed cash deployment/collection/sale ONLY outside the consolidated CFO-minus-PPE baseline: negative deploys capital and positive releases it. Explain baseline coverage and financing/claims with original sources; reconcile operating reclassifications and intercompany eliminations. Keep leased productive assets/PPE in separately sourced capex policy, not lending; keep borrowing separate, never recurring income. Do not duplicate loan investment, operating working capital, leases or funding. Sustainable credit losses, loan-book growth and funding must align with forecast/terminal assumptions. "
-            "An independently optional noncommon_equity_cash_flows adjustment may attribute the consolidated stream to common owners: negative removes other owners' incremental cash claim, positive requires a supported release/reversal or funding assumption. Identify actual historical cash versus earnings and chosen dated forward policy/adverse alternative. Minority distributions are not necessarily total economic entitlement: retained ownership and terminal claims matter. Preferred conversion adds shares without duplicating dividend/claim deductions; nonconverted preferred may require a separately evidenced cash deduction. Equity issuance/contributions/redemptions are capital transfers, not perpetual income. Reconcile denominator/date/legacy awards and avoid overlap with debt, operating cash, finance assets and future compensation. Missing disclosure is not zero; a justified conditional quantitative bound may suffice, but free-text does not establish economic validity. "
-            "Tax/working-capital/capex amounts are DELTAS relative to their effects already in historical CFO-capex; net_borrowing is an additional equity financing flow. "
-            "Supply a dated valuation share base, evidence and rationale for constant shares under cash-equivalent compensation; address existing award claims and financing. Read the original equity, employee-plan and noncontrolling-interest notes before calling historical claim terms unavailable; an EPS table alone may omit period-end quantities and conversion terms. Reconcile common shares, convertible/preferred claims, legacy awards and minority interests by date and economic basis, identifying which claims already enter the denominator or cash flows. Use a source-supported quantitative alternative or bound when treatment is uncertain, without double counting; genuinely unavailable terms remain gaps. Distinguish contractual debt payments from carrying balances instead of labeling a basis difference an error without reconciliation. "
-            "Do not also deduct SBC-offset repurchases or mechanically add excess cash/subtract debt. The tool computes a provisional per-share bridge, not approval of assumptions. "
-            "Complete this workflow before deciding to withhold valuation: (1) Reconcile observed historical cash-flow inputs, including signed operating working-capital components for each available comparison year using sum_cash_flows. Separate cash payments from accounting provisions and identify any unresolved tax/escrow attribution; do not invent a decomposition. "
-            "(2) For EVERY bridge adjustment and the share/award treatment, state in assumptions: observed source anchor; classification as observed fact, chosen forward policy, or unresolved historical attribution; explicit proposed amount/formula; economic rationale; and an adverse alternative. Management need not have announced your hypothetical financing, reinvestment or compensation policy. Label analyst choices as conditional assumptions, never observed facts. "
-            "(3) Model an economically justified conditional bridge and scenarios with the calculation tools. Unknown future policy alone is not grounds to omit calculations. If historical attribution remains uncertain, assess whether a source-supported combined treatment or bounded sensitivity avoids double counting; do not silently set an unknown item to zero. If even bounded modeling would mislead, identify the exact missing historical input and explain why the uncertainty cannot be bounded, rather than merely listing unanswered forecasts. "
-            "A preferred recovery adjustment needs a forecast of operating funding needs anchored in the filing, not simply a fraction of historical outflow. When that preference cannot be justified, label the alternative cases without claiming a preferred normalized estimate. Explain each cash-flow growth scenario through disclosed business mix, margins and reinvestment; explain terminal multiples through post-horizon growth, maturity and competitive risk. Merely calling numbers analyst choices or a bracket is not an economic rationale. Keep operating_forecast rationales concise (one short sentence each). Use value_scenarios operating_forecast to reconcile each recurring horizon endpoint; without it the operating forecast remains unverified and conditional. It requires GAAP operating costs including SBC/depreciation, explicit cash-interest/taxes and no residual plug. Evaluate normalization alternatives separately with their own bridges. Build a compact numeric operating-driver bridge for the scenario cash-flow growth: starting segment/product revenue, forecast mix and margins, operating expense, tax/cash-conversion and reinvestment assumptions, and resulting cash flow at the forecast horizon. Distinguish source facts from chosen forecasts; do not add cash taxes again when the cash-conversion residual already includes tax timing. Show whether the decision changes across material normalization alternatives, not merely the chosen main case. Use disclosed financing proceeds, maturities and coupons to quantify an incremental-interest range; principal refinancing is not recurring income and unknown floating rates remain explicit. Use multiply_values for derived products such as award quantities times grant-date values, and cite the original inputs separately. "
-            "All bridge evidence must appear in the valuation report. The historical proxy does not establish normalized earnings. Zero deltas require a specific scenario rationale, never a default to satisfy the schema. Explicitly provide normalization_review.claims_coverage with exactly common_shares, preferred_or_convertible, legacy_awards, noncontrolling_interests. Each needs status (supported_conditional_treatment, supported_not_applicable, unread, not_disclosed_in_inspected_sources, unsupported_treatment), evidence_ids, canonical as_of_date or null, and treatment_or_gap explaining quantitative treatment/double counting or exact missing work. Supported closure requires inspected original disclosure, never search absence; common-share treatment requires a supported point date, not an EPS average period. These are runtime diagnostics, not economic approval. Provide normalization_review covering cash-flow basis (FCFE/FCFF/proxy and discount consistency), debt/cash, dilution/SBC and nonrecurring items with original evidence IDs. Preserve unresolved_material_gaps for genuinely unsupported material historical inputs or assumptions; calculating a conditional sensitivity does not resolve such gaps or authorize BUY/ADD. A missing or unresolved normalization review blocks BUY/ADD. Return the calculation_id and exact bear/base/bull values when computed. "
-            "Use inspect_cash_flow for annual accounting diagnostics when needed, or pass the proposed normalization_bridge directly to value_scenarios; omitted or null cash_flow_per_share derives the exact source/bridge scalar. An explicit scalar must still match. Missing inputs are gaps; derived arithmetic does not establish economic support. If calls run out, name the exact unfinished source reads and arithmetic for the single correction. "
-            "Use inspect_valuation on the saved calculation for terminal-value weight, the separate growth-versus-multiple table and the multiple implied by the reference price; do not estimate those figures mentally. "
-            "Quantify material normalization alternatives with calculation tools as well as growth/multiple sensitivities. When supported alternatives share the same scenarios, batch up to three labeled normalization_alternatives with the main bridge: one full adjustment replacement, a paired tax/working-capital replacement, or a future-service compensation policy replacement. Each needs its own amount, rationale and original evidence; omit cash_flow_per_share for a batch. Vary one supported treatment at a time; do not combine overlapping tax and working-capital recoveries or capitalize a one-time debt maturity as a perpetual annual drain. Preserve the chosen main calculation_id and identify alternatives separately. "
-            "If analytical_hypothesis supplies annual candidate_arguments and exact historical_source_navigation, read the matching originals and explicitly call evaluate_supplied_forecast with the current financial source ID to validate that untrusted candidate without regenerating vectors. Use evaluate_valuation_variants for explicit small source-linked numeric changes to the saved annual calculation instead of regenerating full vectors; each variant must retain coherent policies and terminal cash. Inspect its saved assumptions, test justified alternatives and critique the economics; it is not an instruction to accept the hypothesis. "
-            "When public disclosure supports GAAP provision tax plus disclosed CFO adjustments rather than separate cash-tax/interest splits, use annual_operating_forecast with growth_rates=[]: enumerate the original historical reconciliation lines, chosen annual driver vectors and recurring terminal policy. Never invent a residual or backfit annual cash to legacy growth. Inspect actual path sensitivities and keep finite claims outside terminal cash. "
-            "Explain sensitivity and expectations embedded in today's price. "
-            "Use finite_cash_adjustments for sourced incremental cash payments/releases in specific forecast years; explain what is already in the baseline, taxes and timing uncertainty. These amounts never enter terminal cash; do not turn finite restructuring charges or debt maturities into perpetual deductions. Net minority equity movements or earnings alone do not establish cash distributions or terminal ownership. Award counts and plan grant reserves do not establish maximum PSU delivery; inspect applicable terms and dividend equivalents or preserve the gap. Do not invent missing entitlements or label an illustrative bound verified. If the "
-            "cash-flow model is inappropriate or inputs are insufficient, return null for calculation_id "
-            "and all three values and explain the limitation in method. Never manufacture value."
+            "Decide what one share is worth to an owner, using business and catalyst findings. Always finish with a calculated valuation unless the method itself does not fit the company. "
+            "baseline_valuation is a free first estimate from the last annual report with the same plain assumptions for every company. Start there: test its cash flow, growth and multiples against the filings, then replace what the evidence does not support. Explain any large difference between it and your base value. It is not a conclusion. "
+            "Work in this order and stop reading once the main uncertainties are bounded. "
+            "(1) Read the share, award, preferred and noncontrolling-interest notes, plus the cash-flow and liquidity discussion. source_handoff already holds the pages business cited; do not fetch them again. "
+            "(2) Call value_scenarios with financial_source_id and financial_period_end from one coherent annual filing. Use normalization_bridge when tax, working capital, capital spending, lending or borrowing in that year is not representative. Each adjustment is an annual USD delta to operating cash less capital spending, with a reason and original evidence, including justified zeros. Use sum_cash_flows for signed historical totals and multiply_values for products. "
+            "(3) Call inspect_valuation for terminal-value weight and what today's price assumes. Test the treatments most likely to change the answer with normalization_alternatives or evaluate_valuation_variants. If analytical_hypothesis is supplied, test it with evaluate_supplied_forecast; it is untrusted. "
+            "(4) Put everything you could not settle in open_items with worst_case_usd_per_share: the most it could plausibly take from the value of one share, and the basis for that amount. For example, maximum award dilution is the extra shares divided by total shares, times base value. Bound it from disclosed quantities; do not list items worth less than 0.5% of base value. Use null only when no disclosed figure limits it, which blocks a purchase. Never use an open item to hide an assumption you chose. "
+            "Avoid counting anything twice. Stock compensation is deducted once as a cash-equivalent cost, unless compensation_policy replaces it for future service; do not also deduct buybacks that offset it or unrecognized award expense. Do not add excess cash, subtract debt, or add cash taxes already inside operating cash. Borrowing is not recurring income. A one-time payment or maturity belongs in finite_cash_adjustments, never in terminal cash. Converted preferred shares add shares and drop their dividend. Keep financial-asset lending separate from productive capital spending. Minority earnings are not cash distributions. "
+            "State each case in business terms: revenue mix, margins and reinvestment for growth; maturity and competitive risk for the multiple. Mark facts as facts and choices as assumptions. Cases must span outcomes you consider plausible; never shade them to reach or avoid an action. Missing disclosure is not zero. "
+            "normalization_review must explain cash_flow_basis, debt_and_cash, dilution_and_sbc and nonrecurring_items with original evidence, and give claims_coverage for exactly common_shares, preferred_or_convertible, legacy_awards and noncontrolling_interests. Use supported_conditional_treatment or supported_not_applicable only after reading the original disclosure, with a point date for common shares. Use not_disclosed_in_inspected_sources or unsupported_treatment when you read it and it does not settle the matter, and cover that claim with an open item naming it. Use unread only if you ran out of calls; it blocks a purchase. "
+            "Set unresolved_material_gaps true only when a gap has no supportable worst case and could change the decision. An uncertainty you have bounded is not a gap. "
+            "Cite every source the calculation used in evidence_ids. Return the calculation_id with its exact bear, base and bull values. If operating cash less capital spending is not positive, or the model does not fit, such as a bank or a company whose cash is being reinvested at scale, return null for all four and say why in method. Never manufacture value."
         ),
     ),
     "adversarial": (
         Critique,
         (
             "Independently inspect original contrary evidence. For material defects affecting cash flow, shares, valuation, risk or action, name the disputed treatment, exact passage/missing disclosure and required numeric bound or comparison. Separate repairs from optional wider research; budget pressure cannot erase an objection. Challenge "
-            "business, valuation and timing claims. Identify thesis breakers and unresolved material "
-            "gaps, including an unsuitable valuation method. Before alleging absent or changed financial evidence, read the full cited passage with read_source and any table continuation with read_document; previews and earlier critiques are not proof of absence. Use recorded calculation IDs and the correction_valuation_provenance comparison when checking revisions. Report prose can change while calculation inputs remain identical; do not invent an earlier model. Identical inputs do not establish economic validity. Independently inspect the contrary X sample with read_source; look for bear theses, manipulation and missing coverage, and verify claims against primary sources. Agreement among agents is not evidence."
+            "business, valuation and timing claims. Identify thesis breakers and test whether each open_items worst case is large enough and whether any is missing. "
+            "Check the base case against baseline_valuation: a much higher value needs evidence, not optimism. "
+            "Set unresolved_material_gaps true when a defect could change the decision and has no supportable worst case, when a stated worst case is too small to trust, when the method does not fit the company, or when the thesis is already broken. Set it false when what remains is bounded, disclosed and reflected in the purchase limit. Ordinary uncertainty about the future is not a gap; say how it could hurt instead. Before alleging absent or changed financial evidence, read the full cited passage with read_source and any table continuation with read_document; previews and earlier critiques are not proof of absence. Use recorded calculation IDs and the correction_valuation_provenance comparison when checking revisions. Report prose can change while calculation inputs remain identical; do not invent an earlier model. Identical inputs do not establish economic validity. Independently inspect the contrary X sample with read_source; look for bear theses, manipulation and missing coverage, and verify claims against primary sources. Agreement among agents is not evidence."
         ),
     ),
 }
@@ -1412,6 +1402,14 @@ class ResearchDesk:
         self.cfg, self.provider, self.context, self.budget, self.model = cfg, provider, context, budget, model
         self.lock = threading.RLock()
         self.sources = {s["id"]: copy.deepcopy(s) for s in evidence["sources"]}
+        self.facts_id = next(
+            (
+                s["id"]
+                for s in evidence["sources"]
+                if isinstance(s["content"], dict) and "facts" in s["content"]
+            ),
+            None,
+        )
         self.companies = {context["symbol"]: evidence}
         self.documents, self.texts, self.calculations, self.reports = {}, {}, {}, {}
         self.unavailable_documents = {}
@@ -1445,7 +1443,7 @@ class ResearchDesk:
             )
         times = self.prior.get("team_report_times", {})
         self.targeted = (
-            context.get("trigger") == "new news evidence"
+            str(context.get("trigger")).startswith(NEWS_TRIGGER)
             and self.prior.get("team_reports")
             and all(
                 r in times
@@ -2742,6 +2740,8 @@ class ResearchDesk:
             original_review = output.get("normalization_review")
             if isinstance(original_review, dict) and "claims_coverage" not in original_review:
                 result["normalization_review"].pop("claims_coverage", None)
+            if "open_items" not in output:
+                result.pop("open_items")
         unknown = sorted(set(result["evidence_ids"]) - self.sources.keys())
         empty = sorted(
             identifier
@@ -2760,6 +2760,11 @@ class ResearchDesk:
             review = result.get("normalization_review")
             if review and not set(review["evidence_ids"]).issubset(result["evidence_ids"]):
                 raise ValueError("Normalization review must cite valuation evidence")
+            if any(
+                not set(item["evidence_ids"]) <= set(result["evidence_ids"])
+                for item in result.get("open_items", [])
+            ):
+                raise ValueError("Open items must cite valuation evidence")
             validate_claim_coverage(result, self.sources, self.evaluation_at or now())
             if result["calculation_id"] is None:
                 if any(result[k] is not None for k in ("bear_value", "base_value", "bull_value")):
@@ -2964,6 +2969,7 @@ class ResearchDesk:
                 "evidence": self.source_previews(self.sources.values()),
                 "assignment": task["messages"][-1].content,
                 "claims_coverage": self.claims_coverage(),
+                "baseline_valuation": self.baseline(),
                 **(
                     {"inherited_research": copy.deepcopy(self.continuation["parent_lineage"])}
                     if "parent_lineage" in self.continuation
@@ -3245,15 +3251,16 @@ class ResearchDesk:
             "Review their reasoning and contrary evidence before your final decision. Apply symmetric evidence standards to valuation-driven exits and purchases: compare selling with retaining the held position, including horizon, trading friction and plausible upside/downside across material normalization/scenario alternatives. Failure to substantiate BUY does not by itself justify SELL, and an optimistic scenario is not a price ceiling. If the action changes across unresolved plausible treatments, state that the valuation action is unestablished; use zero-quantity WATCH/HOLD as appropriate rather than manufacture certainty. This does not forbid a separately evidenced risk-reducing exit for a broken thesis or portfolio constraint; identify that independent reason and do not disguise it as a valuation conclusion. "
             "If the completed critique exposes a material correctable defect, use request_correction once with the current report hash and a specific reason. It rebuilds the required specialists and fresh critique in prerequisite order. Review those corrected reports before finalizing. This uses only remaining budgets. Otherwise finalize honestly; never treat unresolved gaps as resolved. "
             "Use your assigned auxiliary planning/source allowance when enforced; reserve delegation for all four specialists. Delegate evidence gaps rather than browsing exhaustively yourself. Compare with existing holdings and cash, resolve conflicts, "
-            "then propose BUY/ADD/HOLD/REDUCE/SELL/WATCH. The critique is mandatory. Use quantity zero for "
+            "then propose BUY/ADD/HOLD/REDUCE/SELL/WATCH. purchase_limit is the most that may be paid: base value less every open item's worst case, less the required safety margin. Propose BUY or ADD when the reference price is at or below it, the thesis holds and the critique is clear; otherwise say what price or evidence would change your mind. Never raise a valuation to justify a trade, and do not refuse one because the future is uncertain when that uncertainty is already bounded. limit_price is the most a purchase may pay or the least a sale may accept: never above purchase_limit for a purchase. The order itself is priced from the live market. Size a purchase by conviction and downside, up to limits.max_order_usd; larger positions are built over later reviews. The critique is mandatory. Use quantity zero for "
             "HOLD/WATCH and numeric limit_price zero (never N/A). Use holding_period_days zero for WATCH when no holding is proposed; other actions require 1–730 days. Keep the final decision concise (under 600 words), including at most four items per narrative list; evidence_ids must include every source needed to support the report, without that list limit. Use whole shares/cent prices for trades. Never infer a fill. Supply all rationales, "
-            "invalidation conditions and a future review date. An unresolved material gap blocks BUY/ADD.",
+            "invalidation conditions and a future review date. Unless an event comes sooner, review in 30 to 60 days: new filings and large price moves already trigger a review.",
             [self.correction_tool()],
             subagents,
         )
         prompt = {
             **self.context,
             "evidence": self.source_previews(self.sources.values()),
+            "baseline_valuation": self.baseline(),
             "targeted_news_review": bool(self.targeted),
         }
         output = self.invoke_report(
@@ -3338,13 +3345,32 @@ class ResearchDesk:
             if actual != result:
                 raise ValueError("Saved arithmetic provenance or values differ")
 
+    def reference_price(self):
+        reference, quote = self.context.get("research_reference"), self.context.get("quote")
+        return reference["price"] if reference else (quote or {}).get("ask")
+
+    def baseline(self):
+        """The same free estimate that chose this company, as a starting point for research."""
+        price, source = self.reference_price(), self.sources.get(self.facts_id)
+        if price is None or source is None:
+            return {"available": False, "reason": "No reference price or structured SEC figures"}
+        return baseline_valuation(source, price, self.evaluation_at or now())
+
+    def purchase_limit(self):
+        valuation = self.reports.get("valuation") or {}
+        if not valuation.get("base_value") or any(
+            item["worst_case_usd_per_share"] is None for item in valuation.get("open_items", [])
+        ):
+            return None
+        return str(purchase_limit(valuation, self.cfg.buy_margin_of_safety))
+
     def claims_coverage(self, valuation=None):
         valuation = self.reports.get("valuation", {}) if valuation is None else valuation
-        gaps = claim_gaps(valuation)
+        gaps = unbounded_claims(valuation)
         return {
             "contract": "runtime-claims-coverage-v1",
             "unresolved": gaps,
-            "instruction": "Unresolved claims block BUY/ADD even if a report says no material gaps. Use the existing single correction, targeting valuation unless a decision-material business prerequisite needs changing; preserve honest unknowns when repair is unavailable. This diagnostic does not prove economic treatment or source interpretation and does not change frozen replay/scoring criteria.",
+            "instruction": "Unread claims, and claims without an open_items worst case, block BUY/ADD even if a report says no material gaps. Use the existing single correction, targeting valuation unless a decision-material business prerequisite needs changing; preserve honest unknowns when repair is unavailable. This diagnostic does not prove economic treatment or source interpretation and does not change frozen replay/scoring criteria.",
         }
 
     def calculation_context(self):
@@ -3482,6 +3508,8 @@ class ResearchDesk:
             "last_correction_refusal": self.continuation.get("last_correction_refusal"),
             "correction_retry_note": "After two rejected requests correction is unavailable; retain all material gaps and finalize honestly, never claim incomplete research accepted.",
             "claims_coverage": self.claims_coverage(),
+            "baseline_valuation": self.baseline(),
+            "purchase_limit": self.purchase_limit(),
             "correction_valuation_provenance": self.correction_valuation_provenance(),
             "correction_instruction": "Before finalizing, separate decision-material defects from optional coverage. Request correction only for a specific, source-resolvable defect or a defensible quantitative bound that could change cash flow, ownership, valuation, risk or action. Name the disputed treatment, exact source IDs or missing disclosure, and the calculation/comparison required. Target the earliest report whose findings actually need changing: unread business material requires business correction only when it is a prerequisite to that repair; valuation interpretation of already-supported business facts belongs to valuation. Include linked material defects, not an omnibus list of every unread page. Budget for the complete dependent rebuild, fresh critique and final decision, not just the next call. If the work cannot fit, preserve all material gaps and abstain honestly; that is not completed investment research. Original evidence and acceptance gates remain mandatory.",
             "report_times": self.report_times,
@@ -3639,6 +3667,18 @@ class ResearchDesk:
             )
         return self.result(output)
 
+    def trim_order(self, decision):
+        """Cut a purchase to the per-order limit; the order would otherwise be refused outright."""
+        allowed = self.context["portfolio"].get("limits", {}).get("max_order_usd")
+        if allowed is None:
+            return
+        most = dec(allowed) // dec(decision["limit_price"])
+        if 1 <= most < dec(decision["quantity"]):
+            self.budget.events.append(
+                ("order_trimmed", {"requested": decision["quantity"], "allowed": str(most)})
+            )
+            decision["quantity"] = str(most)
+
     def result(self, output):
         self.budget.check()
         if set(self.reports) != set(ROLES):
@@ -3653,24 +3693,31 @@ class ResearchDesk:
             raise ValueError("Decision changed the requested symbol")
         if dt(decision["next_review"]) <= (self.evaluation_at or now()):
             raise ValueError("Decision review date must be in the future")
-        gap = (
-            self.reports["adversarial"]["unresolved_material_gaps"]
-            or self.reports["valuation"]["calculation_id"] is None
-            or not normalization_supported(self.reports["valuation"])
-            or bool(self.claims_coverage()["unresolved"])
+        objections = (
+            purchase_objections(
+                self.reports["valuation"],
+                self.reports["adversarial"],
+                decision["limit_price"],
+                self.cfg.buy_margin_of_safety,
+                self.sources,
+            )
+            if decision["action"] in {"BUY", "ADD"}
+            else []
         )
-        if gap and decision["action"] in {"BUY", "ADD"}:
+        if objections:
             self.budget.events.append(
                 (
                     "research_veto",
                     {
-                        "reason": "Material evidence gap, unreviewed claims, missing normalization review or no supported calculated valuation",
+                        "reason": "; ".join(objections),
                         "claims_coverage": self.claims_coverage(),
                         "action": decision["action"],
                     },
                 )
             )
             decision.update(action="WATCH", quantity="0")
+        elif decision["action"] in {"BUY", "ADD"}:
+            self.trim_order(decision)
         return {
             "decision": decision,
             **(
