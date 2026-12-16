@@ -61,6 +61,16 @@ def test_one_strong_year_is_not_a_growth_trend():
     assert growth_rates(history) is None
 
 
+def test_skipped_years_are_not_read_as_consecutive_growth():
+    years = ((2018, 100), (2023, 200), (2024, 210), (2025, 220))
+    assert growth_rates({f"{y}-12-31": {"Revenues": annual(v, y)} for y, v in years}) is None
+
+
+def test_old_annual_facts_are_refused():
+    plan = starting_requests(source(), datetime(2027, 6, 1, tzinfo=UTC), {})
+    assert not plan["available"] and "too old" in plan["reason"]
+
+
 def test_replacement_spending_cannot_also_fund_fast_growth():
     plan = starting_requests(source(), CUTOFF, {})
     reported, replacement = (r["inputs"]["growth_rates"] for r in plan["requests"])

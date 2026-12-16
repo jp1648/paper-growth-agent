@@ -6,6 +6,7 @@ growth, return and terminal figures are published rules, and every deterministic
 
 import re
 from datetime import date
+from itertools import pairwise
 
 from .financials import valuation_components
 from .models import dec
@@ -13,6 +14,7 @@ from .models import dec
 ANNUAL_FORMS = {"10-K", "10-K/A", "20-F", "20-F/A"}
 REQUIRED_RETURN = dec(".09")
 FORECAST_YEARS = 10
+MAX_PERIOD_AGE_DAYS = 460  # One year plus the longest ordinary annual filing delay.
 TERMINAL_GROWTH = (dec(".02"), dec(".03"), dec(".035"))
 GROWTH_CEILING = dec(".15")
 # Spending only enough to replace worn assets cannot also fund rapid expansion.
@@ -121,8 +123,9 @@ def growth_rates(history):
     """Bear, base and bull growth from three years of reported revenue; one good year is not a trend."""
     revenue = [(end, first(row, REVENUE)) for end, row in history.items()]
     revenue = [(end, value) for end, value in revenue if value and value > 0][-4:]
-    if len(revenue) < 4:
-        return None
+    ends = [date.fromisoformat(end) for end, _ in revenue]
+    if len(revenue) < 4 or any(not 350 <= (later - earlier).days <= 380 for earlier, later in pairwise(ends)):
+        return None  # Filed facts can skip years; a gap must not be read as one year of growth.
     periods = len(revenue) - 1
     historical = (revenue[-1][1] / revenue[0][1]) ** (dec(1) / periods) - 1
     return {
@@ -177,10 +180,12 @@ def starting_requests(source, cutoff, passages):
             "reason": "No year has matching operating cash flow, capital spending and shares",
         }
     period = complete[-1]
+    if (cutoff.date() - date.fromisoformat(period)).days > MAX_PERIOD_AGE_DAYS:
+        return {"available": False, "reason": f"Latest complete annual facts end {period}, which is too old"}
     row = history[period]
     growth = growth_rates(history)
     if growth is None:
-        return {"available": False, "reason": "Fewer than four years of reported revenue"}
+        return {"available": False, "reason": "Four consecutive years of reported revenue are not filed"}
     statement = passages.get("cash_flow_statement")
     refs = [source["id"], *([statement] if statement else [])]
     capex_tag = CAPEX if CAPEX in row else CAPEX_WIDE
