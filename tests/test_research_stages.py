@@ -64,6 +64,9 @@ class Desk:
         self.continuation, self.correction = {}, None
         self.counts, self.correction_requested = counts, correction_requested
 
+    def prepare(self, acquire=None):
+        return {}
+
     def checkpoint(self):
         return {
             "version": 1,

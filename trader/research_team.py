@@ -74,6 +74,7 @@ from .research_retry import (
     unreadable,
 )
 from .spending import DailyReservation
+from .valuation_baseline import SECTIONS, filing_sections, price_check, starting_requests
 from .x_api import XDiscovery
 
 
@@ -200,6 +201,11 @@ accuracy. Distinguish confidence in temporary abstention from economic attractiv
 Give measurable thesis-review conditions with a metric, comparison period and valuation
 implication. Explain any mismatch between valuation horizon and expected holding period;
 do not invent a near-term catalyst to close that mismatch.
+When starting_valuation is supplied, code already read the filing pages it lists and computed those values
+from filed facts by fixed rules. They are a starting point to test, not an approved estimate.
+A gap is decision-material only if a plausible bound on it would change the action. State that bound and
+compare it with the price; a gap you cannot bound is material. Other gaps belong in the narrative, not in
+unresolved_material_gaps.
 Return the requested structured output. Files are ephemeral research scratch space only.
 """
 
@@ -226,7 +232,8 @@ ROLES = {
     "valuation": (
         Valuation,
         (
-            "Use business and catalyst findings. Before scenarios, inspect decision-material ownership/financing questions from business financial_health and missing_information against cited originals: resolve them, justify a conditional quantitative bound, or retain a gap. Reuse exact source IDs and retained arithmetic; verify disputed inputs without repeating unchanged sums or navigation. Inspect MD&A cash-flow/liquidity, tax, equity-plan footnotes and award/financing notes before choosing the dated denominator, common-owner cash flow and future-service compensation. Reconcile plan-table scope with award notes; unretrieved incorporated terms remain gaps, not a reason to chase unavailable evidence indefinitely. For unexplained Other/residual movements, search descriptive variants in management discussion, not just row labels; use returned offsets. Reconcile signed comparison-year movements and tax, residual, compensation and noncommon claims before scenarios. Then calculate the main and material alternatives together and inspect sensitivity; do not model a historical proxy just to reserve calls. Call value_scenarios with explicitly "
+            "Start from starting_valuation and filing_pages when supplied. The pages are complete original text with citable IDs: do not reopen them. Finish in this order: (a) choose the starting calculation whose capital spending best reflects recurring owner cash, remembering that depreciation-level spending is a favorable bound when reported spending is higher; (b) name the two or three assumptions that matter most for the gap between value and price_check price, and correct each with one value_scenarios call only when filed evidence supports a different figure; (c) close each of the four claims from the supplied pages, reading elsewhere only for a claim they leave open; (d) return the selected calculation_id. Always return a calculation when a starting one exists and the method suits the business, even if the price is far above it: that is a finished no-buy finding. Withdraw it only when the method itself is unsuitable. Spend remaining calls on evidence that could move value across the price. The detailed rules below govern any bridge or forecast you change. "
+            "Use business and catalyst findings. Before changing scenarios, inspect decision-material ownership/financing questions from business financial_health and missing_information against cited originals: resolve them, justify a conditional quantitative bound, or retain a gap. Reuse exact source IDs and retained arithmetic; verify disputed inputs without repeating unchanged sums or navigation. Inspect MD&A cash-flow/liquidity, tax, equity-plan footnotes and award/financing notes before choosing the dated denominator, common-owner cash flow and future-service compensation. Reconcile plan-table scope with award notes; unretrieved incorporated terms remain gaps, not a reason to chase unavailable evidence indefinitely. For unexplained Other/residual movements, search descriptive variants in management discussion, not just row labels; use returned offsets. Reconcile signed comparison-year movements and tax, residual, compensation and noncommon claims before scenarios. Then calculate the main and material alternatives together and inspect sensitivity. Call value_scenarios with explicitly "
             "justified cash-flow assumptions. Supply financial_source_id and financial_period_end from original "
             "structured facts: matched annual USD operating cash flow, USD capex and diluted weighted-average shares "
             "from one coherent filing accession/date/form. Do not mix amended and older facts. "
@@ -237,7 +244,7 @@ ROLES = {
             "Tax/working-capital/capex amounts are DELTAS relative to their effects already in historical CFO-capex; net_borrowing is an additional equity financing flow. "
             "Supply a dated valuation share base, evidence and rationale for constant shares under cash-equivalent compensation; address existing award claims and financing. Read the original equity, employee-plan and noncontrolling-interest notes before calling historical claim terms unavailable; an EPS table alone may omit period-end quantities and conversion terms. Reconcile common shares, convertible/preferred claims, legacy awards and minority interests by date and economic basis, identifying which claims already enter the denominator or cash flows. Use a source-supported quantitative alternative or bound when treatment is uncertain, without double counting; genuinely unavailable terms remain gaps. Distinguish contractual debt payments from carrying balances instead of labeling a basis difference an error without reconciliation. "
             "Do not also deduct SBC-offset repurchases or mechanically add excess cash/subtract debt. The tool computes a provisional per-share bridge, not approval of assumptions. "
-            "Complete this workflow before deciding to withhold valuation: (1) Reconcile observed historical cash-flow inputs, including signed operating working-capital components for each available comparison year using sum_cash_flows. Separate cash payments from accounting provisions and identify any unresolved tax/escrow attribution; do not invent a decomposition. "
+            "When no starting calculation suits, complete this workflow before deciding to withhold valuation: (1) Reconcile observed historical cash-flow inputs, including signed operating working-capital components for each available comparison year using sum_cash_flows. Separate cash payments from accounting provisions and identify any unresolved tax/escrow attribution; do not invent a decomposition. "
             "(2) For EVERY bridge adjustment and the share/award treatment, state in assumptions: observed source anchor; classification as observed fact, chosen forward policy, or unresolved historical attribution; explicit proposed amount/formula; economic rationale; and an adverse alternative. Management need not have announced your hypothetical financing, reinvestment or compensation policy. Label analyst choices as conditional assumptions, never observed facts. "
             "(3) Model an economically justified conditional bridge and scenarios with the calculation tools. Unknown future policy alone is not grounds to omit calculations. If historical attribution remains uncertain, assess whether a source-supported combined treatment or bounded sensitivity avoids double counting; do not silently set an unknown item to zero. If even bounded modeling would mislead, identify the exact missing historical input and explain why the uncertainty cannot be bounded, rather than merely listing unanswered forecasts. "
             "A preferred recovery adjustment needs a forecast of operating funding needs anchored in the filing, not simply a fraction of historical outflow. When that preference cannot be justified, label the alternative cases without claiming a preferred normalized estimate. Explain each cash-flow growth scenario through disclosed business mix, margins and reinvestment; explain terminal multiples through post-horizon growth, maturity and competitive risk. Merely calling numbers analyst choices or a bracket is not an economic rationale. Keep operating_forecast rationales concise (one short sentence each). Use value_scenarios operating_forecast to reconcile each recurring horizon endpoint; without it the operating forecast remains unverified and conditional. It requires GAAP operating costs including SBC/depreciation, explicit cash-interest/taxes and no residual plug. Evaluate normalization alternatives separately with their own bridges. Build a compact numeric operating-driver bridge for the scenario cash-flow growth: starting segment/product revenue, forecast mix and margins, operating expense, tax/cash-conversion and reinvestment assumptions, and resulting cash flow at the forecast horizon. Distinguish source facts from chosen forecasts; do not add cash taxes again when the cash-conversion residual already includes tax timing. Show whether the decision changes across material normalization alternatives, not merely the chosen main case. Use disclosed financing proceeds, maturities and coupons to quantify an incremental-interest range; principal refinancing is not recurring income and unknown floating rates remain explicit. Use multiply_values for derived products such as award quantities times grant-date values, and cite the original inputs separately. "
@@ -256,7 +263,7 @@ ROLES = {
     "adversarial": (
         Critique,
         (
-            "Independently inspect original contrary evidence. For material defects affecting cash flow, shares, valuation, risk or action, name the disputed treatment, exact passage/missing disclosure and required numeric bound or comparison. Separate repairs from optional wider research; budget pressure cannot erase an objection. Challenge "
+            "Use filing_pages and price_check first when supplied; they are complete original text and code-computed comparisons, so do not spend calls reopening them. Set unresolved_material_gaps by one test: could a plausible bound on the gap change the action the price comparison supports? If the price is above every tested value, only a gap that could lift value to the price counts. If the price is at or below a base value, any unbounded adverse gap counts. State the bound you used. Independently inspect original contrary evidence. For material defects affecting cash flow, shares, valuation, risk or action, name the disputed treatment, exact passage/missing disclosure and required numeric bound or comparison. Separate repairs from optional wider research; budget pressure cannot erase an objection. Challenge "
             "business, valuation and timing claims. Identify thesis breakers and unresolved material "
             "gaps, including an unsuitable valuation method. Before alleging absent or changed financial evidence, read the full cited passage with read_source and any table continuation with read_document; previews and earlier critiques are not proof of absence. Use recorded calculation IDs and the correction_valuation_provenance comparison when checking revisions. Report prose can change while calculation inputs remain identical; do not invent an earlier model. Identical inputs do not establish economic validity. Independently inspect the contrary X sample with read_source; look for bear theses, manipulation and missing coverage, and verify claims against primary sources. Agreement among agents is not evidence."
         ),
@@ -1265,6 +1272,7 @@ class ResearchDesk:
         "reused",
         "agent_prompts",
         "continuation",
+        "starting_valuation",
     )
 
     def checkpoint(self):
@@ -1285,6 +1293,8 @@ class ResearchDesk:
         with self.lock:
             self.budget.restore(saved["budget"])
             for name in self.STATE_FIELDS:
+                if name == "starting_valuation" and name not in saved["desk"]:
+                    continue  # Saved before code-built valuations existed.
                 setattr(self, name, copy.deepcopy(saved["desk"][name]))
             self.started_at = dt(saved["started_at"])
             self.evaluation_at = dt(saved["evaluation_at"]) if saved["evaluation_at"] else None
@@ -1321,6 +1331,7 @@ class ResearchDesk:
         self.checkpoints = {}
         self.agent_prompts = {}
         self.continuation = {}
+        self.starting_valuation = {}
         self.defer_correction = defer_correction
         self.prior = context["portfolio"].get("prior_thesis") or {}
         if self.prior:
@@ -1350,6 +1361,133 @@ class ResearchDesk:
                 for r in ("business", "valuation")
             )
         )
+
+    def register_passage(self, metadata, text, start, length=12000):
+        passage = text[start : start + length]
+        identifier = (
+            "passage-" + hashlib.sha256((metadata["url"] + str(start) + passage).encode()).hexdigest()[:20]
+        )
+        source = {
+            "id": identifier,
+            "source": "SEC EDGAR filing passage",
+            **metadata,
+            "retrieved_at": now().isoformat(),
+            "offset": start,
+            "content": passage,
+            "truncated": start + len(passage) < len(text),
+        }
+        self.sources[identifier] = source
+        return source
+
+    def prepare(self, acquire=None):
+        """Read the key filing pages and build a starting valuation in code, before any model call.
+
+        A gap here never stops research: it is recorded with its reason and analysts work without it.
+        """
+        symbol = self.context["symbol"]
+        bundle = self.companies[symbol]["sources"]
+        structured = [s for s in bundle if isinstance(s.get("content"), dict)]
+        filings = [f for s in structured for f in s["content"].get("filings", [])]
+        summary = {"sections": {}, "gaps": []}
+
+        def filing_text(form):
+            filing = next((f for f in filings if f.get("form") == form), None)
+            if filing is None:
+                return {"error": f"No recent {form} is listed"}
+            try:
+                metadata = self.provider.documents(symbol, filing)[0]
+                return {"metadata": metadata, "text": self.provider.document(metadata)}
+            except (EvidenceTooLarge, httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+                return {"error": f"{form} could not be read: {type(exc).__name__}"}
+
+        for form, names in (("10-K", tuple(SECTIONS)), ("10-Q", ("cash_flow_statement",))):
+            result = (
+                acquire(
+                    "filing_" + form, {"symbol": symbol, "form": form}, lambda form=form: filing_text(form)
+                )
+                if acquire
+                else filing_text(form)
+            )
+            if "error" in result:
+                summary["gaps"].append(result["error"])
+                continue
+            metadata, text = result["metadata"], result["text"]
+            document = "document-" + hashlib.sha256(metadata["url"].encode()).hexdigest()[:20]
+            self.documents[document], self.texts[document] = metadata, text
+            found = filing_sections(text, names)
+            for name in names:
+                if name not in found:
+                    summary["gaps"].append(f"{form} {name} section was not found")
+                    continue
+                start, passage = found[name]
+                label = name if form == "10-K" else "latest_quarter_" + name
+                summary["sections"][label] = self.register_passage(metadata, text, start, len(passage))["id"]
+        gaps, sections = summary["gaps"], summary["sections"]
+        summary = self.build_starting_valuation(sections)
+        summary["gaps"] = gaps + summary["gaps"]
+        self.starting_valuation = summary
+        self.budget.events.append(("starting_valuation", copy.deepcopy(summary)))
+        return summary
+
+    def build_starting_valuation(self, sections):
+        """Deterministic from saved sources alone, so diagnosis can repeat it later."""
+        summary = {"available": False, "sections": sections, "gaps": [], "calculations": []}
+        try:
+            facts = next(
+                (
+                    s
+                    for s in self.companies[self.context["symbol"]]["sources"]
+                    if s.get("source") == "SEC EDGAR"
+                    and isinstance(s.get("content"), dict)
+                    and "facts" in s["content"]
+                ),
+                None,
+            )
+            if facts is None:
+                raise ValueError("No structured company facts were retrieved")
+            plan = starting_requests(facts, self.evaluation_at or now(), sections)
+            requests = plan.pop("requests", [])
+            summary.update(plan)
+            tool = next(t for t in self.tools() if t.name == "value_scenarios")
+            for request in requests:
+                result = tool.invoke(request["inputs"])
+                if not result.get("calculation_id"):
+                    summary["gaps"].append(
+                        f"{request['label']}: {result.get('reason') or result.get('note')}"
+                    )
+                    continue
+                summary["calculations"].append(
+                    {
+                        "label": request["label"],
+                        "calculation_id": result["calculation_id"],
+                        "cash_flow_per_share": result["inputs"]["cash_flow_per_share"],
+                        **{k: result[k] for k in ("bear_value", "base_value", "bull_value")},
+                        "required_evidence": calculation_evidence(result),
+                    }
+                )
+            summary["available"] = bool(summary["calculations"])
+        except (ValueError, TypeError, KeyError, DecimalException) as exc:
+            summary.update(available=False, reason=str(exc)[:400])
+        return summary
+
+    def reference_price(self):
+        quote, reference = self.context.get("quote") or {}, self.context.get("research_reference") or {}
+        return quote.get("ask") or reference.get("price")
+
+    def price_check(self):
+        return price_check(
+            self.calculations,
+            self.reference_price(),
+            (self.reports.get("valuation") or {}).get("calculation_id"),
+        )
+
+    def filing_pages(self):
+        """Full text of the pages read in code, so no analyst spends a call opening them."""
+        return {
+            name: {"id": identifier, "content": self.sources[identifier]["content"]}
+            for name, identifier in self.starting_valuation.get("sections", {}).items()
+            if identifier in self.sources
+        }
 
     def source_previews(self, sources):
         previews = copy.deepcopy(list(sources))
@@ -1676,20 +1814,7 @@ class ResearchDesk:
                     with self.budget.lock:
                         self.budget.events.append(("research_evidence_gap", copy.deepcopy(gap)))
                     return gap
-                identifier = (
-                    "passage-"
-                    + hashlib.sha256((metadata["url"] + str(start) + passage).encode()).hexdigest()[:20]
-                )
-                source = {
-                    "id": identifier,
-                    "source": "SEC EDGAR filing passage",
-                    **metadata,
-                    "retrieved_at": now().isoformat(),
-                    "offset": start,
-                    "content": passage,
-                    "truncated": start + len(passage) < len(text),
-                }
-                self.sources[identifier] = source
+                source = self.register_passage(metadata, text, start)
                 result = copy.deepcopy(source)
                 if navigation is not None:
                     result["navigation"] = {
@@ -2827,6 +2952,16 @@ class ResearchDesk:
                     for identifier, document in self.documents.items()
                     if identifier in self.texts
                 ],
+                **(
+                    {"starting_valuation": copy.deepcopy(self.starting_valuation)}
+                    if self.starting_valuation
+                    else {}
+                ),
+                **(
+                    {"filing_pages": self.filing_pages(), "price_check": self.price_check()}
+                    if self.starting_valuation and role in {"valuation", "adversarial"}
+                    else {}
+                ),
                 "document_navigation_note": "Previously opened documents only, not an exhaustive list. Use filing_documents for other available documents; navigation IDs are not citable evidence.",
             }
             if self.correction:
@@ -3337,7 +3472,15 @@ class ResearchDesk:
             "report_times": self.report_times,
             "calculations": calculations,
             "arithmetic": self.arithmetic_context(),
+            **({"price_check": self.price_check()} if self.starting_valuation else {}),
             "targeted_news_review": bool(self.targeted),
+            **(
+                {
+                    "conclusion_instruction": "Finish with a clear conclusion in the thesis: buy, or do not buy and the price or fact that would change that. price_check is code-computed. A BUY or ADD is rejected when the price is above the selected base value. A price above every tested value is a completed no-buy finding, not unfinished research."
+                }
+                if self.starting_valuation
+                else {}
+            ),
             "instruction": "All four specialist reports have returned; unresolved claim diagnostics still mean incomplete evidence. Return the final Decision using these reports and their cited evidence. The evidence index contains metadata and content hashes only; original content remains in the audit, not this synthesis request. Do not treat the index as independently inspected evidence. Reconcile differences between reports: when a later specialist supplies cited original evidence for an earlier unread gap, incorporate that supported finding rather than repeating the stale gap. Distinguish secondhand specialist findings from your own inspection. Preserve genuinely unresolved uncertainties and conflicting interpretations; do not invent additional evidence.",
         }
 
@@ -3509,6 +3652,22 @@ class ResearchDesk:
             or not normalization_supported(self.reports["valuation"])
             or bool(self.claims_coverage()["unresolved"])
         )
+        if not gap and decision["action"] in {"BUY", "ADD"}:
+            price = self.reference_price()
+            base = self.reports["valuation"]["base_value"]
+            if price is not None and dec(price) > dec(base):
+                self.budget.events.append(
+                    (
+                        "research_veto",
+                        {
+                            "reason": "Price is above the selected base value",
+                            "price": str(price),
+                            "base_value": base,
+                            "action": decision["action"],
+                        },
+                    )
+                )
+                decision.update(action="WATCH", quantity="0")
         if gap and decision["action"] in {"BUY", "ADD"}:
             self.budget.events.append(
                 (
@@ -3654,6 +3813,7 @@ class DeepResearchTeam:
             evidence = copy.deepcopy(evidence)
             evidence["sources"].extend(XDiscovery(cfg, self.store).snapshot(context["symbol"]))
             desk = ResearchDesk(cfg, self.provider, context, evidence, budget, model)
+            desk.prepare()
             with tracing_context(enabled=False):
                 return desk.run()
         except BaseException:
@@ -3681,6 +3841,7 @@ class DeepResearchTeam:
                     "research_reference": context.get("research_reference"),
                     "finalize_from": finalize_from,
                     "team_report_times": desk.report_times if desk else {},
+                    "events": budget.events,
                 },
                 "research_audit",
             )

@@ -87,6 +87,15 @@ def main(argv=None):
         action="store_true",
         help="Use the explicit --max-cost testing allowance instead of normal run/day budgets; no broker",
     )
+    diagnosis = sub.add_parser(
+        "diagnose", help="Explain saved research step by step; no model, broker, network or ledger write"
+    )
+    chosen = diagnosis.add_mutually_exclusive_group()
+    chosen.add_argument("--run-key")
+    chosen.add_argument("--symbol", help="Latest saved run; default is the latest for every company")
+    chosen.add_argument("--input", help="Runs saved earlier with --export")
+    diagnosis.add_argument("--export", help="Also save the runs to a new private file")
+    diagnosis.add_argument("--json", action="store_true")
     comparison = sub.add_parser("evaluate-compare", help="Compare paired frozen research evaluations")
     comparison.add_argument("--baseline", required=True)
     comparison.add_argument("--candidate", required=True)
@@ -296,6 +305,10 @@ def main(argv=None):
         result = replay(args.suite, args.responses, args.output, args.run_id, reviews_path=args.reviews)
         print(json.dumps(result["summary"], indent=2))
         return 0
+    if args.command == "diagnose":
+        from .diagnose import main as diagnose
+
+        return diagnose(args, Settings.load(args.config))
     try:
         configure(Settings.load(args.config).database)
     except Exception:  # noqa: BLE001, S110 - dispatch reports the configuration error

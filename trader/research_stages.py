@@ -413,6 +413,7 @@ class ResearchStages:
                 self.models,
                 defer_correction=True,
             )
+            desk.prepare(acquire)
             journal.save_state(desk.checkpoint())
         return {
             "status": "next",
