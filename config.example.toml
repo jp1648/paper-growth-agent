@@ -36,7 +36,7 @@ preopen_minutes = 45
 # then carry out the plan at the open.
 # overnight_research_hour = 22
 # Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
-# research_screen_ratio = "0.8"
+# research_screen_ratio = "1.0"
 model = "gpt-6.1-sol" # Default: business, valuation, and adversarial research.
 reasoning_effort = "medium"
 # Shared limits across the lead and all four specialists, per research run.
