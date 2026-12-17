@@ -203,9 +203,11 @@ def test_settled_stock_is_not_researched_again_until_something_changes(overnight
     assert model.calls == 2
 
 
-@pytest.mark.parametrize("execution", ["rejected", "unfilled", "expired"])
-def test_planned_trade_that_never_happened_is_planned_again(overnight, execution, monkeypatch):
-    service, _broker, _, _model, runner, at = overnight
+@pytest.mark.parametrize("execution", ["rejected", "unfilled", "deferred"])
+def test_planned_trade_that_never_happened_is_planned_again_only_if_possible(
+    overnight, execution, monkeypatch
+):
+    service, _, _, _, runner, at = overnight
     monkeypatch.setattr(service, "filings_since", lambda symbol, since: [])
     planned(overnight)
     thesis = service.store.get("ACME", "thesis")
@@ -214,12 +216,41 @@ def test_planned_trade_that_never_happened_is_planned_again(overnight, execution
     elif execution == "unfilled":
         thesis["execution"] = {"status": "submitted", "client_order_id": "x"}
         service.store.put("x", {"status": "canceled", "filled_qty": "0"}, "order")
+    limit = dec(thesis["decision"]["limit_price"])
+    assert not runner.unfinished_trade(thesis, limit)  # Still fresh.
+    at("2026-10-26T22:01")
+    assert runner.unfinished_trade(thesis, limit)
+    assert not runner.unfinished_trade(thesis, limit + 1)  # Paying again could not make it happen.
+
+
+def test_protective_exit_sells_into_a_fall_instead_of_buying_research(overnight, decision):
+    service, broker, data, model, runner, _at = overnight
+    entry = service.execute(decision, "entry")
+    broker.fixture_fill(entry["client_order_id"])
+    service.reconcile()
+    model.decision = decision.model_copy(
+        update={"action": "SELL", "exit_reason": "risk", "limit_price": dec("80")}
+    )
+    service.store.put("ACME", None, "thesis")
+    planned(overnight)
+    calls = model.calls
+    data.ask, data.bid = dec("90.01"), dec("90")
+    data.news_items = [{"created_at": datetime.now(NEW_YORK).isoformat()}]
+    service.cfg.research_daily_cost_usd = dec(0)
+    runner.tick()
+    assert model.calls == calls
+    assert broker.submits == 2
+
+
+def test_small_dip_through_bear_value_keeps_a_planned_trade(overnight):
+    service, broker, data, model, runner, _ = overnight
+    planned(overnight)
+    thesis = service.store.get("ACME", "thesis")
+    thesis["valuation"]["bear_value"] = "99.5"
     service.store.put("ACME", thesis, "thesis")
-    assert runner.unfinished_trade(thesis) is (execution != "expired")
-    at("2026-10-23T22:01")
-    assert runner.due("ACME", "preopen")[0]
-    if execution == "expired":
-        assert runner.unfinished_trade(thesis)
+    data.ask, data.bid = dec("99.4"), dec("99.39")
+    runner.tick()
+    assert (model.calls, broker.submits) == (1, 1)
 
 
 def test_free_screen_orders_paid_research_and_skips_expensive_stocks(overnight, monkeypatch):

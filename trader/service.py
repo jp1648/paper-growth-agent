@@ -26,8 +26,8 @@ from .models import (
 )
 from .observability import traced
 from .purchase import purchase_objections
+from .research_team import free_estimate
 from .risk import check, daily_loss, is_protective_exit, priced
-from .screen import baseline_valuation
 
 NEWS_MOVE = dec("0.02")  # Headlines alone are constant; with a move this size they may matter.
 
@@ -400,11 +400,8 @@ class Service:
     def baseline(self, symbol, price):
         """Free first estimate of value from SEC filings; no model call."""
         with httpx.Client(timeout=30, follow_redirects=False) as client:
-            evidence = EvidenceProvider(self.cfg, self.store, self.data, client).get(symbol)
-        source = next(
-            s for s in evidence["sources"] if isinstance(s["content"], dict) and "facts" in s["content"]
-        )
-        return baseline_valuation(source, price, now())
+            provider = EvidenceProvider(self.cfg, self.store, self.data, client)
+            return free_estimate(self.cfg, provider, provider.get(symbol), price, now())
 
     def filings_since(self, symbol, since):
         with httpx.Client(timeout=30, follow_redirects=False) as client:

@@ -4,7 +4,7 @@ import hashlib
 import re
 import threading
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
@@ -12,7 +12,6 @@ import httpx
 
 from .models import dec, dt, dumps, news_time, now
 from .observability import traced
-from .screen import is_annual
 
 
 class EvidenceTooLarge(ValueError):
@@ -42,19 +41,24 @@ class FilingText(HTMLParser):
             self.parts.append(data)
 
 
-def recent_and_annual(records, today):
-    """The 12 newest records, plus the last four annual figures if quarterly reports pushed them out."""
-    records = sorted(
-        (r for r in records if r.get("filed", "") < today),
-        key=lambda r: (r.get("filed", ""), r.get("end", "")),
-        reverse=True,
-    )
-    years = {}
-    for record in records:
-        if is_annual(record):
-            years.setdefault(record["end"], record)
-    kept = records[:12]
-    return kept + [years[end] for end in sorted(years, reverse=True)[:4] if years[end] not in kept]
+def retained_facts(records, limit=12):
+    """Newest filed values plus the newest annual ones.
+
+    Quarterly filings repeat trailing totals, so a plain newest-first limit can push out every
+    annual value a valuation needs.
+    """
+    ordered = sorted(records, key=lambda x: (x.get("filed", ""), x.get("end", "")), reverse=True)
+
+    def annual(record):
+        return (
+            record.get("form") in {"10-K", "10-K/A", "20-F", "20-F/A"}
+            and bool(record.get("start") and record.get("end"))
+            and 350 <= (date.fromisoformat(record["end"]) - date.fromisoformat(record["start"])).days <= 380
+        )
+
+    kept = {id(record) for record in ordered[:limit]}
+    kept.update(id(record) for record in [r for r in ordered if annual(r)][:limit])
+    return [record for record in ordered if id(record) in kept]
 
 
 def _recent_filings(recent, cutoff):
@@ -180,6 +184,7 @@ class EvidenceProvider:
             "NetCashProvidedByUsedInOperatingActivities",
             "PaymentsToAcquirePropertyPlantAndEquipment",
             "PaymentsToAcquireProductiveAssets",
+            "PaymentsToAcquireEquipmentOnLease",
             "CashAndCashEquivalentsAtCarryingValue",
             "LongTermDebtCurrent",
             "LongTermDebtNoncurrent",
@@ -193,6 +198,8 @@ class EvidenceProvider:
             "EntityCommonStockSharesOutstanding",
             "GrossProfit",
             "OperatingIncomeLoss",
+            "DepreciationDepletionAndAmortization",
+            "Depreciation",
         }
         for kind, url in (
             ("facts", f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"),
@@ -222,7 +229,9 @@ class EvidenceProvider:
                         if tag in tags and namespace == expected:
                             namespaces[tag] = namespace
                             values[tag] = {
-                                unit: recent_and_annual(records, started_at.date().isoformat())
+                                unit: retained_facts(
+                                    [v for v in records if v.get("filed", "") < started_at.date().isoformat()]
+                                )
                                 for unit, records in entry["units"].items()
                             }
                 if not values:
@@ -303,7 +312,12 @@ class EvidenceProvider:
         filings = _recent_filings(recent, cutoff)
         if not recent["form"]:
             raise ValueError("SEC recent submissions are empty")
-        return [filing for filing in filings if dt(filing["acceptanceDateTime"]) >= since]
+        # Debt offerings are routine, and some issuers file them daily.
+        return [
+            filing
+            for filing in filings
+            if dt(filing["acceptanceDateTime"]) >= since and filing["form"] not in {"FWP", "424B2"}
+        ]
 
     @traced("evidence.documents")
     def documents(self, symbol, filing):

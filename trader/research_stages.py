@@ -11,7 +11,7 @@ from pathlib import Path
 from langchain_core.messages import HumanMessage
 
 from .evidence import EvidenceProvider
-from .models import Decision, dec, dumps, now
+from .models import NEWS_TRIGGER, Decision, dec, dumps, now
 from .observability import emit
 from .paper_dispatch import fingerprint, funding_gate
 from .research_checkpoint import PausedOperation, ResearchCancelled, ResearchCheckpoint
@@ -95,7 +95,7 @@ class ResearchStages:
             raise ValueError("Research context does not match run binding")
         if fingerprint(cfg) != binding["config_sha256"] or fingerprint(context) != binding["context_sha256"]:
             raise ValueError("Research config or context differs from frozen binding")
-        if context.get("trigger") == "new news evidence":
+        if str(context.get("trigger")).startswith(NEWS_TRIGGER):
             context = {**context, "trigger": "fresh full research"}
         self.cfg, self.store_path, self.provider_factory = cfg, store_path, provider_factory
         self.context, self.models = copy.deepcopy(context), models
@@ -413,6 +413,7 @@ class ResearchStages:
                 self.models,
                 defer_correction=True,
             )
+            desk.prepare(acquire)
             journal.save_state(desk.checkpoint())
         return {
             "status": "next",

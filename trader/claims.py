@@ -1,6 +1,7 @@
 """Runtime claim-completion checks; not a semantic investment or frozen replay rubric."""
 
 from datetime import date
+from decimal import InvalidOperation
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -63,8 +64,14 @@ class OpenItem(Model):
     @field_validator("worst_case_usd_per_share")
     @classmethod
     def nonnegative_amount(cls, value):
-        if value is not None and dec(value) < 0:
-            raise ValueError("A worst case cannot add value")
+        try:
+            valid = value is None or dec(value) >= 0
+        except InvalidOperation:
+            valid = False
+        if not valid:
+            raise ValueError(
+                "worst_case_usd_per_share must be a plain nonnegative number such as 3.50, or null"
+            )
         return value
 
 

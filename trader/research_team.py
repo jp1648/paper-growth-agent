@@ -73,8 +73,8 @@ from .research_retry import (
     classify,
     unreadable,
 )
-from .screen import baseline_valuation
 from .spending import DailyReservation
+from .valuation_baseline import SECTIONS, filing_sections, price_check, starting_requests
 from .x_api import XDiscovery
 
 
@@ -202,6 +202,11 @@ accuracy. Distinguish confidence in temporary abstention from economic attractiv
 Give measurable thesis-review conditions with a metric, comparison period and valuation
 implication. Explain any mismatch between valuation horizon and expected holding period;
 do not invent a near-term catalyst to close that mismatch.
+When starting_valuation is supplied, code already read the filing pages it lists and computed those values
+from filed facts by fixed rules. They are a starting point to test, not an approved estimate.
+A gap is decision-material only if a plausible bound on it would change the action. State that bound and
+compare it with the price; a gap you cannot bound is material. Other gaps belong in the narrative, not in
+unresolved_material_gaps.
 Return the requested structured output. Files are ephemeral research scratch space only.
 """
 
@@ -229,10 +234,10 @@ ROLES = {
         Valuation,
         (
             "Decide what one share is worth to an owner, using business and catalyst findings. Always finish with a calculated valuation unless the method itself does not fit the company. "
-            "baseline_valuation is a free first estimate from the last annual report with the same plain assumptions for every company. Start there: test its cash flow, growth and multiples against the filings, then replace what the evidence does not support. Explain any large difference between it and your base value. It is not a conclusion. "
+            "Start from starting_valuation: code built it from filed facts with the same plain rules for every company. Choose the calculation whose capital spending best reflects recurring owner cash, remembering that depreciation-level spending is a favorable bound when reported spending is higher. Keep it unless filed evidence supports a different figure, then correct only the two or three assumptions that matter most and explain any large difference. Always return a calculation when the method suits the business, even if the price is far above it: that is a finished answer. "
             "Work in this order and stop reading once the main uncertainties are bounded. "
-            "(1) Read the share, award, preferred and noncontrolling-interest notes, plus the cash-flow and liquidity discussion. source_handoff already holds the pages business cited; do not fetch them again. "
-            "(2) Call value_scenarios with financial_source_id and financial_period_end from one coherent annual filing. Use normalization_bridge when tax, working capital, capital spending, lending or borrowing in that year is not representative. Each adjustment is an annual USD delta to operating cash less capital spending, with a reason and original evidence, including justified zeros. Use sum_cash_flows for signed historical totals and multiply_values for products. "
+            "(1) Read the share, award, preferred and noncontrolling-interest notes, plus the cash-flow and liquidity discussion. filing_pages holds complete original text with citable IDs and source_handoff holds the pages business cited; do not fetch either again. "
+            "(2) To change the starting calculation, call value_scenarios with financial_source_id and financial_period_end from one coherent annual filing. Use normalization_bridge when tax, working capital, capital spending, lending or borrowing in that year is not representative. Each adjustment is an annual USD delta to operating cash less capital spending, with a reason and original evidence, including justified zeros. Use sum_cash_flows for signed historical totals and multiply_values for products. "
             "(3) Call inspect_valuation for terminal-value weight and what today's price assumes. Test the treatments most likely to change the answer with normalization_alternatives or evaluate_valuation_variants. If analytical_hypothesis is supplied, test it with evaluate_supplied_forecast; it is untrusted. "
             "(4) Put everything you could not settle in open_items with worst_case_usd_per_share: the most it could plausibly take from the value of one share, and the basis for that amount. For example, maximum award dilution is the extra shares divided by total shares, times base value. Bound it from disclosed quantities; do not list items worth less than 0.5% of base value. Use null only when no disclosed figure limits it, which blocks a purchase. Never use an open item to hide an assumption you chose. "
             "Avoid counting anything twice. Stock compensation is deducted once as a cash-equivalent cost, unless compensation_policy replaces it for future service; do not also deduct buybacks that offset it or unrecognized award expense. Do not add excess cash, subtract debt, or add cash taxes already inside operating cash. Borrowing is not recurring income. A one-time payment or maturity belongs in finite_cash_adjustments, never in terminal cash. Converted preferred shares add shares and drop their dividend. Keep financial-asset lending separate from productive capital spending. Minority earnings are not cash distributions. "
@@ -245,9 +250,9 @@ ROLES = {
     "adversarial": (
         Critique,
         (
-            "Independently inspect original contrary evidence. For material defects affecting cash flow, shares, valuation, risk or action, name the disputed treatment, exact passage/missing disclosure and required numeric bound or comparison. Separate repairs from optional wider research; budget pressure cannot erase an objection. Challenge "
+            "Use filing_pages first; they are complete original text, so do not spend calls reopening them. Independently inspect original contrary evidence. For material defects affecting cash flow, shares, valuation, risk or action, name the disputed treatment, exact passage/missing disclosure and required numeric bound or comparison. Separate repairs from optional wider research; budget pressure cannot erase an objection. Challenge "
             "business, valuation and timing claims. Identify thesis breakers and test whether each open_items worst case is large enough and whether any is missing. "
-            "Check the base case against baseline_valuation: a much higher value needs evidence, not optimism. "
+            "Check the base case against starting_valuation and price_check: a much higher value needs evidence, not optimism. "
             "Set unresolved_material_gaps true when a defect could change the decision and has no supportable worst case, when a stated worst case is too small to trust, when the method does not fit the company, or when the thesis is already broken. Set it false when what remains is bounded, disclosed and reflected in the purchase limit. Ordinary uncertainty about the future is not a gap; say how it could hurt instead. Before alleging absent or changed financial evidence, read the full cited passage with read_source and any table continuation with read_document; previews and earlier critiques are not proof of absence. Use recorded calculation IDs and the correction_valuation_provenance comparison when checking revisions. Report prose can change while calculation inputs remain identical; do not invent an earlier model. Identical inputs do not establish economic validity. Independently inspect the contrary X sample with read_source; look for bear theses, manipulation and missing coverage, and verify claims against primary sources. Agreement among agents is not evidence."
         ),
     ),
@@ -1341,6 +1346,25 @@ class Guard(AgentMiddleware):
                     self.running_tasks.discard(delegated)
 
 
+def free_estimate(cfg, provider, evidence, price, at):
+    """The valuation paid research would start from, used to choose what deserves paid research.
+
+    The highest case counts: a stock too expensive even then is not worth paying to study.
+    """
+    context = {"symbol": evidence["symbol"], "portfolio": {}, "research_reference": {"price": str(price)}}
+    desk = ResearchDesk(cfg, provider, context, evidence, Budget(cfg), None, evaluation_at=at)
+    starting = desk.prepare()
+    if not starting["available"]:
+        return {"available": False, "reason": starting.get("reason") or "No case could be calculated"}
+    best = max(starting["calculations"], key=lambda case: dec(case["base_value"]))
+    return {
+        "available": True,
+        "price": str(price),
+        "value_to_price": str((dec(best["base_value"]) / dec(price)).quantize(dec("0.01"))),
+        **{key: best[key] for key in ("label", "bear_value", "base_value", "bull_value")},
+    }
+
+
 class ResearchDesk:
     """One bounded investigation. Workers share evidence, never the SQLite connection or broker."""
 
@@ -1358,6 +1382,7 @@ class ResearchDesk:
         "reused",
         "agent_prompts",
         "continuation",
+        "starting_valuation",
     )
 
     def checkpoint(self):
@@ -1378,6 +1403,8 @@ class ResearchDesk:
         with self.lock:
             self.budget.restore(saved["budget"])
             for name in self.STATE_FIELDS:
+                if name == "starting_valuation" and name not in saved["desk"]:
+                    continue  # Saved before code-built valuations existed.
                 setattr(self, name, copy.deepcopy(saved["desk"][name]))
             self.started_at = dt(saved["started_at"])
             self.evaluation_at = dt(saved["evaluation_at"]) if saved["evaluation_at"] else None
@@ -1402,14 +1429,6 @@ class ResearchDesk:
         self.cfg, self.provider, self.context, self.budget, self.model = cfg, provider, context, budget, model
         self.lock = threading.RLock()
         self.sources = {s["id"]: copy.deepcopy(s) for s in evidence["sources"]}
-        self.facts_id = next(
-            (
-                s["id"]
-                for s in evidence["sources"]
-                if isinstance(s["content"], dict) and "facts" in s["content"]
-            ),
-            None,
-        )
         self.companies = {context["symbol"]: evidence}
         self.documents, self.texts, self.calculations, self.reports = {}, {}, {}, {}
         self.unavailable_documents = {}
@@ -1422,6 +1441,7 @@ class ResearchDesk:
         self.checkpoints = {}
         self.agent_prompts = {}
         self.continuation = {}
+        self.starting_valuation = {}
         self.defer_correction = defer_correction
         self.prior = context["portfolio"].get("prior_thesis") or {}
         if self.prior:
@@ -1451,6 +1471,133 @@ class ResearchDesk:
                 for r in ("business", "valuation")
             )
         )
+
+    def register_passage(self, metadata, text, start, length=12000):
+        passage = text[start : start + length]
+        identifier = (
+            "passage-" + hashlib.sha256((metadata["url"] + str(start) + passage).encode()).hexdigest()[:20]
+        )
+        source = {
+            "id": identifier,
+            "source": "SEC EDGAR filing passage",
+            **metadata,
+            "retrieved_at": now().isoformat(),
+            "offset": start,
+            "content": passage,
+            "truncated": start + len(passage) < len(text),
+        }
+        self.sources[identifier] = source
+        return source
+
+    def prepare(self, acquire=None):
+        """Read the key filing pages and build a starting valuation in code, before any model call.
+
+        A gap here never stops research: it is recorded with its reason and analysts work without it.
+        """
+        symbol = self.context["symbol"]
+        bundle = self.companies[symbol]["sources"]
+        structured = [s for s in bundle if isinstance(s.get("content"), dict)]
+        filings = [f for s in structured for f in s["content"].get("filings", [])]
+        summary = {"sections": {}, "gaps": []}
+
+        def filing_text(form):
+            filing = next((f for f in filings if f.get("form") == form), None)
+            if filing is None:
+                return {"error": f"No recent {form} is listed"}
+            try:
+                metadata = self.provider.documents(symbol, filing)[0]
+                return {"metadata": metadata, "text": self.provider.document(metadata)}
+            except (EvidenceTooLarge, httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+                return {"error": f"{form} could not be read: {type(exc).__name__}"}
+
+        for form, names in (("10-K", tuple(SECTIONS)), ("10-Q", ("cash_flow_statement",))):
+            result = (
+                acquire(
+                    "filing_" + form, {"symbol": symbol, "form": form}, lambda form=form: filing_text(form)
+                )
+                if acquire
+                else filing_text(form)
+            )
+            if "error" in result:
+                summary["gaps"].append(result["error"])
+                continue
+            metadata, text = result["metadata"], result["text"]
+            document = "document-" + hashlib.sha256(metadata["url"].encode()).hexdigest()[:20]
+            self.documents[document], self.texts[document] = metadata, text
+            found = filing_sections(text, names)
+            for name in names:
+                if name not in found:
+                    summary["gaps"].append(f"{form} {name} section was not found")
+                    continue
+                start, passage = found[name]
+                label = name if form == "10-K" else "latest_quarter_" + name
+                summary["sections"][label] = self.register_passage(metadata, text, start, len(passage))["id"]
+        gaps, sections = summary["gaps"], summary["sections"]
+        summary = self.build_starting_valuation(sections)
+        summary["gaps"] = gaps + summary["gaps"]
+        self.starting_valuation = summary
+        self.budget.events.append(("starting_valuation", copy.deepcopy(summary)))
+        return summary
+
+    def build_starting_valuation(self, sections):
+        """Deterministic from saved sources alone, so diagnosis can repeat it later."""
+        summary = {"available": False, "sections": sections, "gaps": [], "calculations": []}
+        try:
+            facts = next(
+                (
+                    s
+                    for s in self.companies[self.context["symbol"]]["sources"]
+                    if s.get("source") == "SEC EDGAR"
+                    and isinstance(s.get("content"), dict)
+                    and "facts" in s["content"]
+                ),
+                None,
+            )
+            if facts is None:
+                raise ValueError("No structured company facts were retrieved")
+            plan = starting_requests(facts, self.evaluation_at or now(), sections)
+            requests = plan.pop("requests", [])
+            summary.update(plan)
+            tool = next(t for t in self.tools() if t.name == "value_scenarios")
+            for request in requests:
+                result = tool.invoke(request["inputs"])
+                if not result.get("calculation_id"):
+                    summary["gaps"].append(
+                        f"{request['label']}: {result.get('reason') or result.get('note')}"
+                    )
+                    continue
+                summary["calculations"].append(
+                    {
+                        "label": request["label"],
+                        "calculation_id": result["calculation_id"],
+                        "cash_flow_per_share": result["inputs"]["cash_flow_per_share"],
+                        **{k: result[k] for k in ("bear_value", "base_value", "bull_value")},
+                        "required_evidence": calculation_evidence(result),
+                    }
+                )
+            summary["available"] = bool(summary["calculations"])
+        except (ValueError, TypeError, KeyError, DecimalException) as exc:
+            summary.update(available=False, reason=str(exc)[:400])
+        return summary
+
+    def reference_price(self):
+        quote, reference = self.context.get("quote") or {}, self.context.get("research_reference") or {}
+        return quote.get("ask") or reference.get("price")
+
+    def price_check(self):
+        return price_check(
+            self.calculations,
+            self.reference_price(),
+            (self.reports.get("valuation") or {}).get("calculation_id"),
+        )
+
+    def filing_pages(self):
+        """Full text of the pages read in code, so no analyst spends a call opening them."""
+        return {
+            name: {"id": identifier, "content": self.sources[identifier]["content"]}
+            for name, identifier in self.starting_valuation.get("sections", {}).items()
+            if identifier in self.sources
+        }
 
     def source_previews(self, sources):
         previews = copy.deepcopy(list(sources))
@@ -1821,20 +1968,7 @@ class ResearchDesk:
                     with self.budget.lock:
                         self.budget.events.append(("research_evidence_gap", copy.deepcopy(gap)))
                     return gap
-                identifier = (
-                    "passage-"
-                    + hashlib.sha256((metadata["url"] + str(start) + passage).encode()).hexdigest()[:20]
-                )
-                source = {
-                    "id": identifier,
-                    "source": "SEC EDGAR filing passage",
-                    **metadata,
-                    "retrieved_at": now().isoformat(),
-                    "offset": start,
-                    "content": passage,
-                    "truncated": start + len(passage) < len(text),
-                }
-                self.sources[identifier] = source
+                source = self.register_passage(metadata, text, start)
                 result = copy.deepcopy(source)
                 if navigation is not None:
                     result["navigation"] = {
@@ -2969,7 +3103,6 @@ class ResearchDesk:
                 "evidence": self.source_previews(self.sources.values()),
                 "assignment": task["messages"][-1].content,
                 "claims_coverage": self.claims_coverage(),
-                "baseline_valuation": self.baseline(),
                 **(
                     {"inherited_research": copy.deepcopy(self.continuation["parent_lineage"])}
                     if "parent_lineage" in self.continuation
@@ -2980,6 +3113,16 @@ class ResearchDesk:
                     for identifier, document in self.documents.items()
                     if identifier in self.texts
                 ],
+                **(
+                    {"starting_valuation": copy.deepcopy(self.starting_valuation)}
+                    if self.starting_valuation
+                    else {}
+                ),
+                **(
+                    {"filing_pages": self.filing_pages(), "price_check": self.price_check()}
+                    if self.starting_valuation and role in {"valuation", "adversarial"}
+                    else {}
+                ),
                 "document_navigation_note": "Previously opened documents only, not an exhaustive list. Use filing_documents for other available documents; navigation IDs are not citable evidence.",
             }
             if self.correction:
@@ -3260,7 +3403,6 @@ class ResearchDesk:
         prompt = {
             **self.context,
             "evidence": self.source_previews(self.sources.values()),
-            "baseline_valuation": self.baseline(),
             "targeted_news_review": bool(self.targeted),
         }
         output = self.invoke_report(
@@ -3344,17 +3486,6 @@ class ResearchDesk:
                 raise ValueError("Unknown saved arithmetic operation")
             if actual != result:
                 raise ValueError("Saved arithmetic provenance or values differ")
-
-    def reference_price(self):
-        reference, quote = self.context.get("research_reference"), self.context.get("quote")
-        return reference["price"] if reference else (quote or {}).get("ask")
-
-    def baseline(self):
-        """The same free estimate that chose this company, as a starting point for research."""
-        price, source = self.reference_price(), self.sources.get(self.facts_id)
-        if price is None or source is None:
-            return {"available": False, "reason": "No reference price or structured SEC figures"}
-        return baseline_valuation(source, price, self.evaluation_at or now())
 
     def purchase_limit(self):
         valuation = self.reports.get("valuation") or {}
@@ -3508,14 +3639,21 @@ class ResearchDesk:
             "last_correction_refusal": self.continuation.get("last_correction_refusal"),
             "correction_retry_note": "After two rejected requests correction is unavailable; retain all material gaps and finalize honestly, never claim incomplete research accepted.",
             "claims_coverage": self.claims_coverage(),
-            "baseline_valuation": self.baseline(),
             "purchase_limit": self.purchase_limit(),
             "correction_valuation_provenance": self.correction_valuation_provenance(),
             "correction_instruction": "Before finalizing, separate decision-material defects from optional coverage. Request correction only for a specific, source-resolvable defect or a defensible quantitative bound that could change cash flow, ownership, valuation, risk or action. Name the disputed treatment, exact source IDs or missing disclosure, and the calculation/comparison required. Target the earliest report whose findings actually need changing: unread business material requires business correction only when it is a prerequisite to that repair; valuation interpretation of already-supported business facts belongs to valuation. Include linked material defects, not an omnibus list of every unread page. Budget for the complete dependent rebuild, fresh critique and final decision, not just the next call. If the work cannot fit, preserve all material gaps and abstain honestly; that is not completed investment research. Original evidence and acceptance gates remain mandatory.",
             "report_times": self.report_times,
             "calculations": calculations,
             "arithmetic": self.arithmetic_context(),
+            **({"price_check": self.price_check()} if self.starting_valuation else {}),
             "targeted_news_review": bool(self.targeted),
+            **(
+                {
+                    "conclusion_instruction": "Finish with a clear conclusion in the thesis: buy, or do not buy and the price or fact that would change that. price_check is code-computed. A BUY or ADD is rejected when the price is above the selected base value. A price above every tested value is a completed no-buy finding, not unfinished research."
+                }
+                if self.starting_valuation
+                else {}
+            ),
             "instruction": "All four specialist reports have returned; unresolved claim diagnostics still mean incomplete evidence. Return the final Decision using these reports and their cited evidence. The evidence index contains metadata and content hashes only; original content remains in the audit, not this synthesis request. Do not treat the index as independently inspected evidence. Reconcile differences between reports: when a later specialist supplies cited original evidence for an earlier unread gap, incorporate that supported finding rather than repeating the stale gap. Distinguish secondhand specialist findings from your own inspection. Preserve genuinely unresolved uncertainties and conflicting interpretations; do not invent additional evidence.",
         }
 
@@ -3672,8 +3810,14 @@ class ResearchDesk:
         allowed = self.context["portfolio"].get("limits", {}).get("max_order_usd")
         if allowed is None:
             return
-        most = dec(allowed) // dec(decision["limit_price"])
-        if 1 <= most < dec(decision["quantity"]):
+        # Leave room for equity to slip before the order is checked again.
+        most = dec(allowed) * dec("0.98") // dec(decision["limit_price"])
+        if most < 1:
+            self.budget.events.append(
+                ("research_veto", {"reason": "One share costs more than one order may"})
+            )
+            decision.update(action="WATCH", quantity="0")
+        elif most < dec(decision["quantity"]):
             self.budget.events.append(
                 ("order_trimmed", {"requested": decision["quantity"], "allowed": str(most)})
             )
@@ -3851,6 +3995,7 @@ class DeepResearchTeam:
             evidence = copy.deepcopy(evidence)
             evidence["sources"].extend(XDiscovery(cfg, self.store).snapshot(context["symbol"]))
             desk = ResearchDesk(cfg, self.provider, context, evidence, budget, model)
+            desk.prepare()
             with tracing_context(enabled=False):
                 return desk.run()
         except BaseException:
@@ -3878,6 +4023,7 @@ class DeepResearchTeam:
                     "research_reference": context.get("research_reference"),
                     "finalize_from": finalize_from,
                     "team_report_times": desk.report_times if desk else {},
+                    "events": budget.events,
                 },
                 "research_audit",
             )

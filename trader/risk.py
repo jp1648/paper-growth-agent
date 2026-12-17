@@ -146,7 +146,9 @@ def check(
         reasons.append("Displayed executable quote size unavailable")
     elif decision.quantity > displayed * settings.max_quote_participation:
         reasons.append("Order exceeds displayed quote participation limit")
-    if abs(decision.limit_price / reference - 1) > settings.price_tolerance:
+    if decision.side == "buy" and decision.limit_price < quote.ask:
+        reasons.append("Market price is above the approved limit")
+    elif abs(decision.limit_price / reference - 1) > settings.price_tolerance:
         reasons.append("Limit price outside configured quote tolerance")
     if decision.next_review <= at:
         reasons.append("Decision review date is already due")

@@ -90,10 +90,6 @@ def test_critic_keeps_its_veto(critique):
 
 
 def desk_for(price, limits=None):
-    from datetime import UTC, datetime
-
-    from test_screen import source
-
     from trader.config import Settings
     from trader.research_team import Budget, ResearchDesk
 
@@ -102,14 +98,11 @@ def desk_for(price, limits=None):
         "portfolio": {"limits": limits or {}},
         "research_reference": {"price": price},
     }
-    desk = ResearchDesk(Settings(), None, context, {"sources": [source()]}, Budget(Settings()), None)
-    desk.evaluation_at = datetime(2026, 12, 16, tzinfo=UTC)
-    return desk
+    return ResearchDesk(Settings(), None, context, {"sources": []}, Budget(Settings()), None)
 
 
-def test_research_starts_from_the_estimate_that_chose_the_company():
+def test_lead_is_told_the_most_it_may_pay():
     desk = desk_for("150")
-    assert desk.baseline()["available"] and desk.baseline()["price"] == "150"
     assert desk.purchase_limit() is None
     desk.reports["valuation"] = valuation([item("10")])
     assert desk.purchase_limit() == "161.50"
@@ -117,7 +110,7 @@ def test_research_starts_from_the_estimate_that_chose_the_company():
     assert desk.purchase_limit() is None
 
 
-@pytest.mark.parametrize("wanted,kept", [("50", "20"), ("12", "12")])
+@pytest.mark.parametrize("wanted,kept", [("50", "19"), ("12", "12")])
 def test_oversized_purchase_is_trimmed_not_refused(wanted, kept):
     decision = {"quantity": wanted, "limit_price": "100"}
     desk_for("150", {"max_order_usd": "2000"}).trim_order(decision)
@@ -142,3 +135,19 @@ def test_live_price_can_only_improve_on_the_approved_limit():
     ):
         trade = Trade(action=action, side=side, limit_price=dec(limit))
         assert priced(trade, quote, dec("0.005")).limit_price == dec(expected)
+
+
+def test_stock_costing_more_than_one_order_allows_is_watched():
+    decision = {"action": "BUY", "quantity": "3", "limit_price": "2500"}
+    desk_for("2500", {"max_order_usd": "2000"}).trim_order(decision)
+    assert decision["action"] == "WATCH" and decision["quantity"] == "0"
+
+
+@pytest.mark.parametrize("amount", ["$3.50", "1,200", "unknown", "-1"])
+def test_worst_case_must_be_a_plain_number_and_says_so(amount):
+    from pydantic import ValidationError
+
+    from trader.claims import OpenItem
+
+    with pytest.raises(ValidationError, match="plain nonnegative number"):
+        OpenItem(issue="x", claim=None, worst_case_usd_per_share=amount, basis="x", evidence_ids=["s"])

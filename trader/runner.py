@@ -7,11 +7,12 @@ from zoneinfo import ZoneInfo
 
 from .alpaca import safe_error
 from .lifecycle import execution_end
-from .models import TERMINAL, dec, dt, now
+from .models import TERMINAL, Decision, dec, dt, now
 from .observability import traced
 from .paper_dispatch import funding_gate
 from .reports import daily_report, portfolio_report
 from .research import research_input
+from .risk import is_protective_exit
 from .service import research_price
 from .spending import spending_status
 
@@ -36,11 +37,11 @@ class Runner:
         if dt(decision["next_review"]) <= now() + timedelta(days=1 if before_open else 0):
             return True, "review deadline"
         if before_open:
-            if self.unfinished_trade(thesis):
-                return True, "planned trade did not happen; plan again"
             if self.service.filings_since(symbol, self.evidence_at(thesis)):
                 return True, "new SEC filing"
             price = self.last_price(symbol)
+            if self.unfinished_trade(thesis, price):
+                return True, "planned trade did not happen; plan again"
         else:
             quote = self.service.data.quote(symbol)
             age = (now() - quote.timestamp).total_seconds()
@@ -50,9 +51,8 @@ class Runner:
         old = dec(thesis["reference_price"])
         if self.planned_trade(thesis):
             change = self.service.market_change(symbol, self.evidence_at(thesis).isoformat(), old, price)
-            if change:
-                return True, change
-        elif abs(price / old - 1) >= self.cfg.price_trigger:
+            return (True, change) if change else (False, "planned trade is waiting")
+        if abs(price / old - 1) >= self.cfg.price_trigger:
             return True, "configured price-move threshold crossed"
         for value in (thesis["valuation"].get("base_value"), thesis["valuation"].get("bear_value")):
             try:
@@ -63,11 +63,10 @@ class Runner:
             if (old < target <= price) or (price <= target < old):
                 return True, "valuation threshold crossed"
         snap = self.store.get("snapshot")
+        limit = dec(snap["account"]["equity"]) * self.cfg.max_position
         for p in snap["positions"]:
-            if (
-                p["symbol"] == symbol
-                and dec(p["market_value"]) > dec(snap["account"]["equity"]) * self.cfg.max_position
-            ):
+            # Only when the limit is crossed; the last review already knew about an older breach.
+            if p["symbol"] == symbol and dec(p["qty"]) * old <= limit < dec(p["market_value"]):
                 return True, "entry concentration breached; reassess additions"
         return False, "no material trigger"
 
@@ -75,17 +74,25 @@ class Runner:
         pricing = research_input(self.service, symbol, deferred=True)
         return dec(research_price(pricing))
 
-    def unfinished_trade(self, thesis):
-        """An approved trade that expired, was refused, or went to the broker and filled nothing."""
-        if thesis["decision"]["action"] in {"HOLD", "WATCH"}:
+    def unfinished_trade(self, thesis, price):
+        """An approved trade that did not happen, is now out of date, and could happen at this price.
+
+        Waiting for the plan to expire and the price to allow it keeps an impossible trade from
+        being researched again every night.
+        """
+        decision = thesis["decision"]
+        if decision["action"] in {"HOLD", "WATCH"} or self.plan_is_fresh(thesis):
+            return False
+        if decision["action"] in {"BUY", "ADD"} and price > dec(decision["limit_price"]):
             return False
         execution = thesis.get("execution") or {}
-        if execution.get("status") == "deferred":
-            return now() - dt(thesis["reviewed_at"]) >= timedelta(hours=self.cfg.research_cache_hours)
-        if execution.get("status") == "rejected":
+        if execution.get("status") in {"deferred", "rejected"}:
             return True
         order = self.store.get(execution.get("client_order_id", ""), "order")
         return bool(order and order["status"] in TERMINAL and dec(order["filled_qty"]) == 0)
+
+    def plan_is_fresh(self, thesis):
+        return now() - dt(thesis["reviewed_at"]) < timedelta(hours=self.cfg.research_cache_hours)
 
     @traced("runner.tick")
     def tick(self, event=False):
@@ -415,14 +422,17 @@ class Runner:
                 break
             try:
                 thesis = self.store.get(symbol, "thesis")
-                due, reason = self.due(symbol, phase)
-                pending = (
+                deferred = (
                     phase == "intraday"
-                    and not due
                     and thesis
                     and (thesis.get("execution") or {}).get("status") == "deferred"
-                    and now() - dt(thesis["reviewed_at"]) < timedelta(hours=self.cfg.research_cache_hours)
+                    and self.plan_is_fresh(thesis)
                 )
+                if deferred and is_protective_exit(Decision.model_validate(thesis["decision"])):
+                    due, reason = False, "protective exit is waiting"  # Never traded for more research.
+                else:
+                    due, reason = self.due(symbol, phase)
+                pending = deferred and not due
                 if pending and self.planned_trade(thesis):
                     # Executing uses up the plan, even when refused. Wait out wide opening
                     # spreads or a price beyond the limit while the research is still fresh.

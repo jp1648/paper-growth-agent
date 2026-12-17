@@ -106,6 +106,7 @@ def main():
                         "tests/test_loss_limits.py",
                         "tests/test_executor_owner.py",
                         "tests/test_adapters.py",
+                        "tests/test_rehearsal.py",
                         "tests/test_research_team.py::test_final_lead_cannot_override_normalization_gap",
                         "--junitxml=mutation.xml",
                     ],
