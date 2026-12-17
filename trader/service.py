@@ -8,18 +8,38 @@ import httpx
 
 from .accounting import LedgerError, replay, reserved, validate_fill_type
 from .alpaca import safe_error
-from .claims import claim_gaps, validate_claim_coverage
+from .claims import validate_claim_coverage
 from .evidence import EvidenceProvider
 from .executor_owner import ExecutionFenceError
-from .financials import normalization_supported
 from .lifecycle import execution_end
-from .models import TERMINAL, ZERO, Decision, SubmissionPreflightError, dec, dt, dumps, news_time, now
+from .models import (
+    NEWS_TRIGGER,
+    TERMINAL,
+    ZERO,
+    Decision,
+    SubmissionPreflightError,
+    dec,
+    dt,
+    dumps,
+    news_time,
+    now,
+)
 from .observability import traced
-from .risk import check, daily_loss
+from .purchase import purchase_objections
+from .research_team import free_estimate
+from .risk import check, daily_loss, is_protective_exit, priced
+
+NEWS_MOVE = dec("0.02")  # Headlines alone are constant; with a move this size they may matter.
 
 
 class BrokerHistoryError(LedgerError):
     """A material history discrepancy requires operator review before resuming."""
+
+
+def research_price(result):
+    """The price a research result was judged against."""
+    reference = result.get("research_reference")
+    return reference["price"] if reference else result["quote"]["ask"]
 
 
 class Service:
@@ -296,6 +316,7 @@ class Service:
     def evaluate(self, decision, snapshot=None):
         decision = Decision.model_validate(decision)
         quote = self.data.quote(decision.symbol)
+        decision = priced(decision, quote, self.cfg.price_tolerance)
         asset, clock = self.broker.asset(decision.symbol), self.broker.clock()
         at = now()
         from zoneinfo import ZoneInfo
@@ -335,6 +356,7 @@ class Service:
             quote,
             {
                 "at": checked_at,
+                "order_price": str(decision.limit_price),
                 "snapshot": snapshot,
                 "asset": asset,
                 "clock": clock,
@@ -366,6 +388,21 @@ class Service:
     def client_order_id(self, intent_key):
         return "pg-" + hashlib.sha256(f"{self.store.scope}:{intent_key}".encode()).hexdigest()[:40]
 
+    def market_change(self, symbol, since, reference, price):
+        """Why earlier research may no longer fit the market, or None."""
+        move = abs(dec(price) / dec(reference) - 1)
+        if move >= self.cfg.price_trigger:
+            return f"Price moved {move:.1%}"
+        if move >= NEWS_MOVE and any(news_time(a) > dt(since) for a in self.data.news(symbol, since)):
+            return f"{NEWS_TRIGGER} and a {move:.1%} price move"
+        return None
+
+    def baseline(self, symbol, price):
+        """Free first estimate of value from SEC filings; no model call."""
+        with httpx.Client(timeout=30, follow_redirects=False) as client:
+            provider = EvidenceProvider(self.cfg, self.store, self.data, client)
+            return free_estimate(self.cfg, provider, provider.get(symbol), price, now())
+
     def filings_since(self, symbol, since):
         with httpx.Client(timeout=30, follow_redirects=False) as client:
             return EvidenceProvider(self.cfg, self.store, self.data, client).filings_since(symbol, since)
@@ -379,7 +416,8 @@ class Service:
             self.require_experiment()
             prior = self.store.get(cid, "intent")
             if prior:
-                if prior["decision"] != decision.model_dump(mode="json"):
+                approved = {**prior["decision"], "limit_price": prior.get("approved_limit_price")}
+                if decision.model_dump(mode="json") not in (prior["decision"], approved):
                     raise RuntimeError("Intent key reused with different decision")
                 if (prior.get("evidence") or {}).get("accepted_research_reference") != (evidence or {}).get(
                     "accepted_research_reference"
@@ -414,50 +452,23 @@ class Service:
             filing_check = None
             research = accepted or self.store.get(intent_key, "research_result")
             if research:
-                if decision.action in {"BUY", "ADD"} and not normalization_supported(
-                    research.get("valuation", {})
-                ):
-                    research_reasons.append("Valuation normalization review is missing or unresolved")
                 if decision.action in {"BUY", "ADD"}:
-                    try:
-                        validate_claim_coverage(
-                            research.get("valuation", {}),
-                            {
-                                source["id"]: source
-                                for source in research.get("evidence", {}).get("sources", [])
-                            },
-                            now(),
+                    valuation, critique = research.get("valuation", {}), research.get("critique")
+                    sources = {s["id"]: s for s in research.get("evidence", {}).get("sources", [])}
+                    research_reasons.extend(
+                        purchase_objections(
+                            valuation, critique, decision.limit_price, self.cfg.buy_margin_of_safety, sources
                         )
-                        if claim_gaps(research.get("valuation", {})):
-                            research_reasons.append("Valuation claim coverage is unreviewed or unresolved")
-                        base_value = research.get("valuation", {}).get("base_value")
-                        if base_value is not None and decision.limit_price > dec(base_value):
-                            research_reasons.append("Limit price is above the researched base value")
+                    )
+                    try:
+                        validate_claim_coverage(valuation, sources, now())
                     except (ValueError, TypeError):
                         research_reasons.append("Valuation claim coverage is invalid")
-                    critique = research.get("critique")
-                    refs = critique.get("evidence_ids") if isinstance(critique, dict) else None
-                    sources = {source["id"] for source in research.get("evidence", {}).get("sources", [])}
-                    if (
-                        not isinstance(critique, dict)
-                        or critique.get("unresolved_material_gaps") is not False
-                        or not isinstance(refs, list)
-                        or not refs
-                        or any(not isinstance(ref, str) or ref not in sources for ref in refs)
-                    ):
-                        research_reasons.append(
-                            "Adversarial review is missing, unresolved or lacks retained evidence"
-                        )
                 if research["decision"] != decision.model_dump(mode="json"):
                     research_reasons.append("Decision does not match immutable research")
                 completed = dt(research["research_completed_at"])
                 if not timedelta(0) <= now() - completed < timedelta(hours=self.cfg.research_cache_hours):
                     research_reasons.append("Research is stale or future-dated")
-                elif any(
-                    news_time(item) > dt(research["evidence"]["fetched_at"])
-                    for item in self.data.news(decision.symbol, research["evidence"]["fetched_at"])
-                ):
-                    research_reasons.append("New news requires research review")
                 if not research_reasons:
                     try:
                         since = dt(research["evidence"]["fetched_at"])
@@ -471,10 +482,22 @@ class Service:
                         filing_check = {"checked_at": now(), "error": safe_error(error)}
                         research_reasons.append("SEC filing freshness could not be verified")
             reasons, quote, risk_context = self.evaluate(decision)
+            if research and not is_protective_exit(decision):
+                change = self.market_change(
+                    decision.symbol,
+                    research["evidence"]["fetched_at"],
+                    research_price(research),
+                    quote.ask if decision.side == "buy" else quote.bid,
+                )
+                if change:
+                    research_reasons.append(change + " since research")
             reasons.extend(research_reasons)
+            approved_limit = decision.limit_price
+            decision = decision.model_copy(update={"limit_price": dec(risk_context["order_price"])})
             result = {
                 "client_order_id": cid,
                 "decision": decision.model_dump(mode="json"),
+                "approved_limit_price": str(approved_limit),
                 "at": now().isoformat(),
                 "evidence": evidence,
                 "quote": quote.model_dump(mode="json"),

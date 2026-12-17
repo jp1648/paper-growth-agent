@@ -1,11 +1,12 @@
 """Runtime claim-completion checks; not a semantic investment or frozen replay rubric."""
 
 from datetime import date
+from decimal import InvalidOperation
 from typing import Literal
 
 from pydantic import Field, field_validator
 
-from .models import Model, dt
+from .models import Model, dec, dt
 
 
 class ClaimEvidenceError(ValueError):
@@ -44,6 +45,34 @@ class ClaimsCoverage(Model):
     preferred_or_convertible: ClaimCoverage
     legacy_awards: ClaimCoverage
     noncontrolling_interests: ClaimCoverage
+
+
+class OpenItem(Model):
+    """A question the sources could not settle, with the most it could cost each share."""
+
+    issue: str = Field(min_length=1, max_length=600)
+    claim: (
+        Literal["common_shares", "preferred_or_convertible", "legacy_awards", "noncontrolling_interests"]
+        | None
+    ) = Field(description="The ownership claim this covers, or null.")
+    worst_case_usd_per_share: str | None = Field(
+        description="Largest plausible reduction in value per share as a plain USD number, or null if no limit can be supported. Null blocks a purchase."
+    )
+    basis: str = Field(min_length=1, max_length=600, description="How the sources support that amount.")
+    evidence_ids: list[str] = Field(min_length=1)
+
+    @field_validator("worst_case_usd_per_share")
+    @classmethod
+    def nonnegative_amount(cls, value):
+        try:
+            valid = value is None or dec(value) >= 0
+        except InvalidOperation:
+            valid = False
+        if not valid:
+            raise ValueError(
+                "worst_case_usd_per_share must be a plain nonnegative number such as 3.50, or null"
+            )
+        return value
 
 
 def claim_gaps(valuation):

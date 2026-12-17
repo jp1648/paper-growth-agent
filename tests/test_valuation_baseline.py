@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from trader.evidence import retained_facts
+from trader.models import dec
 from trader.valuation_baseline import (
     filing_sections,
     growth_rates,
@@ -133,3 +134,20 @@ def test_required_growth_is_bounded():
     inputs = saved("1", "2", "3")["inputs"]
     assert 0 < float(required_growth(inputs, "17", 100)) < 0.1
     assert required_growth(inputs, "17", 10**9) is None
+
+
+def evidence(**values):
+    facts = source(**values)
+    facts["source"] = "SEC EDGAR"
+    facts["content"]["filings"] = []
+    return {"symbol": "ACME", "sources": [facts]}
+
+
+def test_free_estimate_uses_the_higher_case_so_only_expensive_stocks_are_skipped():
+    from trader.config import Settings
+    from trader.research_team import free_estimate
+
+    estimate = free_estimate(Settings(), None, evidence(), dec("200"), CUTOFF)
+    assert estimate["available"] and estimate["price"] == "200"
+    assert dec(estimate["value_to_price"]) == (dec(estimate["base_value"]) / 200).quantize(dec("0.01"))
+    assert not free_estimate(Settings(), None, evidence(cash=50), dec("200"), CUTOFF)["available"]

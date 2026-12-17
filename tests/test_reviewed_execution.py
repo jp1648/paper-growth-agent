@@ -26,7 +26,7 @@ def ready(accepted, monkeypatch, request):  # noqa: F811
     result["decision"]["next_review"] = (AT + timedelta(hours=1)).isoformat()
     if getattr(request, "param", None) in {"SELL", "BUY"}:
         result["decision"].update(
-            action=request.param, quantity="1", limit_price="99.99", exit_reason="thesis_invalid"
+            action=request.param, quantity="1", limit_price="99.99", exit_reason="valuation"
         )
         if request.param == "BUY":
             result["critique"]["unresolved_material_gaps"] = True
@@ -186,6 +186,7 @@ def test_fresh_news_and_sec_checks_still_block_orders(ready, trigger, monkeypatc
     service, _result, d = ready
     if trigger == "news":
         service.data.news_items = [{"created_at": (AT + timedelta(seconds=1)).isoformat()}]
+        service.data.bid = dec("97")
     else:
         monkeypatch.setattr(service, "filings_since", lambda *a: [{"new": "filing"}])
     outcome = build_graph(service, None).invoke(

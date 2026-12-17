@@ -312,7 +312,12 @@ class EvidenceProvider:
         filings = _recent_filings(recent, cutoff)
         if not recent["form"]:
             raise ValueError("SEC recent submissions are empty")
-        return [filing for filing in filings if dt(filing["acceptanceDateTime"]) >= since]
+        # Debt offerings are routine, and some issuers file them daily.
+        return [
+            filing
+            for filing in filings
+            if dt(filing["acceptanceDateTime"]) >= since and filing["form"] not in {"FWP", "424B2"}
+        ]
 
     @traced("evidence.documents")
     def documents(self, symbol, filing):

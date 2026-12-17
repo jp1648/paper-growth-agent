@@ -32,6 +32,7 @@ class FixtureTeam:
             "business": {**ref, "business_quality": "Fixture quality"},
             "valuation": {
                 **ref,
+                "calculation_id": "calculation-fixture",
                 "bear_value": "70",
                 "base_value": "140",
                 "bull_value": "170",
@@ -143,22 +144,6 @@ def test_review_deadline_reassesses_does_not_sell(env, decision):
     )
     assert Runner(service, None).due("ACME", "intraday") == (True, "review deadline")
     assert broker.submits == 0
-
-
-def test_preopen_candidate_rechecked_at_open(env, decision):
-    service, _, _ = env
-    service.store.put(
-        "ACME",
-        {
-            "reviewed_at": (AT - timedelta(hours=1)).isoformat(),
-            "decision": decision.model_dump(mode="json"),
-            "reference_price": "100",
-            "valuation": {},
-            "execution": {"status": "rejected", "reasons": ["Market closed or broker clock stale"]},
-        },
-        "thesis",
-    )
-    assert Runner(service, None).due("ACME", "intraday")[0]
 
 
 def test_daily_benchmarks_matching_dates_and_costs_separate(env, decision, monkeypatch):

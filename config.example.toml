@@ -18,6 +18,7 @@ cooldown_hours = 24
 price_tolerance = "0.005"
 max_spread_fraction = "0.005" # Spread / midpoint; engineering limit, not a validated strategy parameter.
 max_quote_participation = "0.10" # At most 10% of displayed executable-side size; not guaranteed liquidity.
+buy_margin_of_safety = "0.15" # Discount to researched value required before any purchase.
 max_order_equity = "0.02" # Maximum notional per order / account equity; no automatic slicing.
 fee_buffer = "1"
 quote_max_age_seconds = 60
@@ -27,16 +28,15 @@ time_in_force = "day"
 feed = "iex" # Free real-time IEX venue data for US stocks; optional "sip" needs consolidated-data entitlement.
 poll_seconds = 60
 trigger_minutes = 15
-research_cache_hours = 12
-flovia_x_enabled = false
-flovia_x_daily_calls = 6 # Total X search attempts per UTC day
-flovia_x_cache_hours = 4
+research_cache_hours = 72 # A planned trade stays valid this long unless price, news or a filing changes it.
 event_debounce_minutes = 15
 price_trigger = "0.05"
 preopen_minutes = 45
 # Uncomment to research the next session from this New York hour the evening before,
 # then carry out the plan at the open.
 # overnight_research_hour = 22
+# Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
+# research_screen_ratio = "1.0"
 model = "gpt-6.1-sol" # Default: business, valuation, and adversarial research.
 reasoning_effort = "medium"
 # Shared limits across the lead and all four specialists, per research run.
@@ -45,6 +45,10 @@ research_max_tool_calls = 48
 research_max_seconds = 600
 research_max_input_bytes = 180000
 research_max_output_tokens = 3000
+# Optional limits for one specialist in one phase (initial or correction). At a limit it must report.
+# research_max_calculation_calls = 6 # Arithmetic gets its own allowance instead of using up lookups.
+# research_specialist_cost_usd = "0.12"
+# research_specialist_turns = 8
 research_max_cost_usd = "20" # Estimated ceiling, not a spending target or billing guarantee.
 research_daily_cost_usd = "20" # Shared across runs/restarts; New York date when each run starts.
 sec_user_agent = "" # Your application name and contact email, as required by SEC.

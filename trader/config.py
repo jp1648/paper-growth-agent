@@ -24,7 +24,11 @@ OPTIONAL_DEFAULTS = {
     "cache_write_cost_per_million": None,
     "cached_input_cost_per_million": None,
     "research_reserve_bytes_per_token": 1,
+    "research_max_calculation_calls": None,
+    "research_specialist_cost_usd": None,
+    "research_specialist_turns": None,
     "overnight_research_hour": None,
+    "research_screen_ratio": None,
 }
 
 
@@ -120,6 +124,8 @@ class Settings(Model):
     price_tolerance: Decimal = Field(default=Decimal("0.005"), ge=0, le=Decimal("0.05"))
     max_spread_fraction: Decimal = Field(default=Decimal("0.005"), gt=0, le=Decimal("0.05"))
     max_quote_participation: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
+    # Discount to researched value required before any purchase.
+    buy_margin_of_safety: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
     max_order_equity: Decimal = Field(default=Decimal("0.02"), gt=0, le=1)
     fee_buffer: Decimal = Field(default=Decimal(1), ge=0)
     quote_max_age_seconds: int = Field(default=60, ge=1, le=300)
@@ -140,6 +146,8 @@ class Settings(Model):
     # New York hour from which the evening before a session researches its opening plan.
     # Unset keeps research in the last preopen_minutes before the open.
     overnight_research_hour: int | None = Field(default=None, ge=18, le=23)
+    # Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
+    research_screen_ratio: Decimal | None = Field(default=None, gt=0, le=5)
     model: str = "gpt-6.1-sol"
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     role_models: dict[
@@ -147,6 +155,10 @@ class Settings(Model):
     ] = Field(default_factory=dict)
     research_max_model_calls: int = Field(default=24, ge=5, le=100)
     research_max_tool_calls: int = Field(default=48, ge=4, le=200)
+    # Limits for one specialist in one phase (initial or correction). At a limit it must report, not fail.
+    research_max_calculation_calls: int | None = Field(default=None, ge=1, le=50)
+    research_specialist_cost_usd: Decimal | None = Field(default=None, gt=0)
+    research_specialist_turns: int | None = Field(default=None, ge=2, le=50)
     research_max_seconds: int = Field(default=600, ge=30, le=3600)
     research_max_input_bytes: int = Field(default=180000, ge=10000, le=500000)
     research_max_output_tokens: int = Field(default=3000, ge=256, le=12000)
@@ -158,9 +170,6 @@ class Settings(Model):
     x_enabled: bool = False
     x_daily_calls: int = Field(default=6, ge=0, le=30)
     x_cache_hours: int = Field(default=4, ge=1, le=24)
-    flovia_x_enabled: bool = False
-    flovia_x_daily_calls: int = Field(default=6, ge=0, le=30)
-    flovia_x_cache_hours: int = Field(default=4, ge=1, le=24)
     sec_user_agent: str = ""
     input_cost_per_million: Decimal | None = Field(default=None, ge=0)
     output_cost_per_million: Decimal | None = Field(default=None, ge=0)

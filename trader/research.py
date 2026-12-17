@@ -226,7 +226,8 @@ def build_graph(service, team, *, research_client=None):
                 "limits": {
                     k: getattr(service.cfg, k)
                     for k in ("max_position", "max_sector", "max_positions", "turnover_30d", "cooldown_hours")
-                },
+                }
+                | {"max_order_usd": str(dec(snap.account["equity"]) * service.cfg.max_order_equity)},
                 "available_capital": str(dec(snap.account["cash"]) - service.reservation_summary()),
             }
         }

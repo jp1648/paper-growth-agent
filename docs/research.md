@@ -52,6 +52,19 @@ For a fresh news-triggered reassessment, the catalyst specialist can conclude th
 
 Engineering defaults per investigation: 24 model calls, 48 tool calls, 600 seconds, 180,000 bytes of model-request context, 3,000 maximum output tokens per call, and $5 estimated model spend. The lead and all specialists share these limits, including parallel calls. Tool/model checks enforce the deadline between steps; an in-flight HTTP operation can finish after the deadline, but no decision is accepted afterward. OpenAI request timeout is 180 seconds for valuation and lead synthesis, and 60 seconds for other specialists; automatic retries are off. Valuation allows longer annual-path reasoning and structured arguments (up to 12,000 output tokens). A read timeout after dispatch remains ambiguous and requires reconciliation; a longer timeout does not authorize replay or clear unknown spend.
 
+Each specialist can also have its own limits per phase (initial research or the
+correction round): `research_specialist_cost_usd`, `research_specialist_turns` and
+`research_max_calculation_calls`. Reaching one makes the specialist write its report
+from what it has; only the per-run limits stop a run. With the calculation limit set,
+arithmetic tools no longer use up lookup calls, so a valuation can still be computed
+after its reading is done.
+
+Input is most of the cost, so requests are kept identical from one call to the next:
+every finished tool step is marked for the provider's cache, old results are never
+shortened, and a specialist that must report keeps its tool list but may not call it.
+Valuation and adversarial specialists receive the complete pages earlier reports cited,
+up to 60,000 characters, instead of fetching them again.
+
 Before a model request, the budget uses the selected role’s token rates and reserves a conservative input allowance based on UTF-8 payload bytes plus framing overhead and the maximum output tokens. Returned token counts replace that reservation at configured price ceilings. Input ceilings must cover cache writes as well as uncached input; the shipped settings cover Standard short-context 12h writes and deliberately ignore cache-read/incentive savings. These remain estimates until provider reconciliation. Reverify ceilings for different models, context lengths, processing tiers or regional endpoints; this is an estimated guard, not a provider billing cap. Failed calls may be billed with unknown usage. Repeated runs also share `research_daily_cost_usd` (selected $5/day pilot, configurable, zero disables new research). Durable SQLite reservations prevent restarts or concurrent runs from silently resetting the daily allowance. Unknown usage/crashes retain conservative reservations. Dates are New York run-start dates; ongoing investigations stop before making another call after midnight. Reconciliation and reporting continue when the research cap is exhausted; the cap is an application estimate, not an OpenAI billing limit. Hidden summarizer model calls are disabled; excessive context fails closed instead of silently adding cost.
 
 The initial valuation tool discounts per-share annual cash flows and a terminal cash-flow multiple across three scenarios, using Decimal arithmetic. Assumptions remain model judgments. It is not a universal valuation method; unsupported businesses or insufficient evidence should be reported as gaps and cannot justify purchases. No general web browsing, paid transcript feed, automatic universe expansion, or external investor-relations crawler is included. SEC earnings exhibits are available only when filed; news is a bounded vendor feed. Coverage gaps must remain explicit.
@@ -82,44 +95,12 @@ an unknown `x_discovery` operation. Do not delete reservations to retry.
 
 Saved evidence includes original text, timestamps, post URLs, and public metrics.
 It is untrusted, sampled discussion, not representative sentiment or a price feed.
-Flovia is no longer called by research; its historical evidence and blocks remain.
 [Official X recent-search guide](https://docs.x.com/x-api/posts/search/quickstart/recent-search).
 
-### X discussion through Flovia (legacy)
-
-Set `FLOVIA_KEY` in the private `.env` and `flovia_x_enabled = true` in config.
-Before the research workers start, two fixed searches fetch public cashtag discussion
-and contrary claims for the configured stock. Each is one recency-sorted page of
-at most 10 English posts from the last seven days, excluding reposts. Sources retain
-the original response (including provider attribution, post IDs and timestamps),
-query, retrieval time and stable operation ID. The catalyst and adversarial agents
-read these saved sources with `read_source` and cite original posts. They distinguish
-observed discussion from unverified claims and independently corroborated facts.
-No numeric sentiment score or claim of a measured change is fabricated from one sample.
-
-Defaults: four-hour cache, six X search attempts per UTC day across the experiment.
-X calls are serialized and journaled separately from model spend and portfolio returns.
-The status check requires accepted existing consent, available windows and **zero**
-purchased balance; a positive balance disables lookups to avoid paid fallback.
-Flovia has no documented per-call free-only flag: do not fund this Flovia account
-concurrently with lookups. Free capacity is not guaranteed by a status response.
-
-A refusal or ambiguous submission persistently pauses X requests in
-`flovia_control/blocked`; ambiguous operations remain in `flovia_x` with their IDs.
-Do not clear this state or create replacement operations until the original has
-been reconciled and the provider permits resuming. Provider outages leave explicit
-coverage gaps and do not stop SEC/news research. X availability never bypasses
-quote freshness, risk checks, or the trading pause. No background X polling is added:
-these snapshots run only during otherwise-authorized finite research runs.
-
-Research context bounds: older source-fetch tool replies are replaced only in the
-next model request by explicitly labeled 1200-character previews; graph history and
-the original evidence remain unchanged. The most recent tool batch and specialist
-reports remain intact. Long evidence passages in specialist initial context are
-also previews, retrievable with read_source. Each specialist has ten tool calls,
-then tools are removed and it must return a structured report with evidence gaps.
-The shared 48-tool, model-call, time and dollar guards still apply. A bounded report
-is not proof that the evidence is sufficient to trade.
+Long evidence passages in a specialist's opening context are previews; `read_source`
+returns the original. Old tool results are never shortened. When a specialist runs out of
+calls it must return its report with the remaining gaps stated. A bounded report is not
+proof that the evidence is sufficient to trade.
 
 Structured claim coverage uses the runtime-only `runtime-claims-coverage-v1`
 completion contract inside the existing valuation normalization review. The four
@@ -127,8 +108,9 @@ fixed categories are common shares, preferred/convertible claims, legacy awards,
 and noncontrolling interests. Supported treatment requires retained original SEC
 citations, a treatment explanation, and a point date for common shares; these
 checks establish neither semantic support nor correct economic treatment.
-Unread, undisclosed or unsupported claims remain valid incomplete research and
-block BUY/ADD even when a model clears its global gap flag. Legacy reports lacking
+Unread claims block BUY/ADD even when a model clears its global gap flag. Undisclosed
+or unsupported claims block it unless an `open_items` entry names the claim and states a
+supported worst case, which lowers the [purchase limit](how-it-trades.md). Legacy reports lacking
 coverage remain unreviewed; cached execution uses the same boundary. The existing
 single model-requested correction may repair valuation and rebuild its critic
 without resetting budgets. Compact claim gaps are propagated into that existing

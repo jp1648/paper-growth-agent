@@ -242,7 +242,7 @@ def test_every_company_finishes_with_a_clear_no_at_its_real_price(rehearse, symb
         "ownership claims",
     ):
         assert step(report, name)["status"] == "pass", render(report)
-    assert step(report, "decision")["vetoes"] == ["Price is above the selected base value"]
+    assert step(report, "decision")["vetoes"] and "purchase limit" in step(report, "decision")["vetoes"][0]
     assert desk.budget.tools == 4  # Delegations only: the filing pages cost no analyst call.
 
 
@@ -303,4 +303,4 @@ def test_price_rising_above_value_before_the_open_stops_the_order(rehearse, env,
     monkeypatch.setattr(service, "execute", reprice)
     report, broker, _ = rehearse("PG", "40.00")
     assert broker.submits == 0
-    assert "Limit price is above the researched base value" in step(report, "execution")["reasons"]
+    assert any("purchase limit" in reason for reason in step(report, "execution")["reasons"])

@@ -52,7 +52,7 @@ def test_invalid_order_values(decision, field, value):
         ("cash", "Insufficient unreserved cash"),
         ("turnover", "turnover ceiling"),
         ("cooldown", "cooldown"),
-        ("tolerance", "tolerance"),
+        ("tolerance", "above the approved limit"),
         ("ended", "Experiment ended"),
         ("count", "position count"),
         ("sector", "sector limit"),

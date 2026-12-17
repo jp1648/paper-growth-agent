@@ -5,9 +5,9 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
-from .claims import claim_gaps
 from .financials import normalization_supported
 from .models import dt, dumps
+from .purchase import purchase_limit, unbounded_claims
 from .valuation_baseline import price_check
 
 
@@ -154,8 +154,18 @@ def diagnose(run, cfg):
     )
     comparison = price_check(calculations, price, valuation.get("calculation_id"))
     step("price against value", None, comparison["status"], price=price, cases=comparison["cases"])
-    open_claims = [gap["claim"] + ": " + gap["status"] for gap in claim_gaps(valuation)]
-    step("ownership claims", not open_claims, ", ".join(open_claims) or "All four closed with filed evidence")
+    open_claims = [gap["claim"] + ": " + gap["status"] for gap in unbounded_claims(valuation)]
+    step("ownership claims", not open_claims, ", ".join(open_claims) or "All settled, or given a worst case")
+    items = valuation.get("open_items", [])
+    bounded = all(item["worst_case_usd_per_share"] is not None for item in items)
+    if chosen:
+        step(
+            "most we may pay",
+            bounded,
+            f"${purchase_limit(valuation, cfg.buy_margin_of_safety)} after {len(items)} worst cases and the margin"
+            if bounded
+            else "An open question has no worst case",
+        )
     normalized = normalization_supported(valuation)
     step(
         "cash-flow review",
