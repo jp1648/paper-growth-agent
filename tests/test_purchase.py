@@ -1,27 +1,28 @@
 import pytest
 
 from trader.claims import ClaimsCoverage
+from trader.config import Settings
 from trader.models import dec
-from trader.purchase import purchase_limit, purchase_objections
+from trader.purchase import price_test, purchase_objections, without_earlier_flags
 
-MARGIN = dec("0.15")
+CFG = Settings()  # 15% safety margin; 5% of base value for each risk without a figure.
 
 
 def claim(status="supported_conditional_treatment"):
     return {"status": status, "evidence_ids": ["s"], "as_of_date": "2026-09-30", "treatment_or_gap": "x"}
 
 
-def item(worst="10", about=None):
+def item(stress="10", about=None):
     return {
         "issue": "Performance awards",
         "claim": about,
-        "worst_case_usd_per_share": worst,
+        "stress_usd_per_share": stress,
         "basis": "Maximum award delivery in the plan note",
         "evidence_ids": ["s"],
     }
 
 
-def valuation(open_items=(), gap=False, **claims):
+def valuation(open_items=(), **claims):
     return {
         "calculation_id": "calculation-1",
         "bear_value": "90",
@@ -35,58 +36,111 @@ def valuation(open_items=(), gap=False, **claims):
             "debt_and_cash": "x",
             "dilution_and_sbc": "x",
             "nonrecurring_items": "x",
-            "unresolved_material_gaps": gap,
             "evidence_ids": ["s"],
         },
     }
 
 
-CRITIQUE = {"unresolved_material_gaps": False, "evidence_ids": ["s"]}
+CRITIQUE = {"thesis_broken": False, "value_reductions": [], "evidence_ids": ["s"]}
 
 
-def test_limit_subtracts_every_worst_case_then_the_margin():
-    assert purchase_limit(valuation(), MARGIN) == dec("170.00")
-    assert purchase_limit(valuation([item("10"), item("4.5")]), MARGIN) == dec("157.67")
+def limit(value, critique=CRITIQUE):
+    return price_test(value, critique, "1", CFG, {"s"})["limit"]
+
+
+def test_limit_subtracts_every_stated_amount_then_the_margin():
+    assert limit(valuation()) == "170.00"
+    assert limit(valuation([item("10"), item("4.5")])) == "157.67"
 
 
 def test_clean_case_can_be_bought_up_to_its_limit_only():
-    assert purchase_objections(valuation(), CRITIQUE, "170.00", MARGIN, {"s"}) == []
-    assert "limit" in purchase_objections(valuation(), CRITIQUE, "170.01", MARGIN, {"s"})[0]
+    assert purchase_objections(valuation(), CRITIQUE, "170.00", CFG, {"s"}) == []
+    assert "limit" in purchase_objections(valuation(), CRITIQUE, "170.01", CFG, {"s"})[0]
 
 
-def test_unsettled_claim_needs_a_worst_case_of_its_own():
-    gap = {"legacy_awards": claim("unsupported_treatment")}
-    assert purchase_objections(valuation(**gap), CRITIQUE, "100", MARGIN, {"s"})
-    assert purchase_objections(valuation([item()], **gap), CRITIQUE, "100", MARGIN, {"s"})
-    assert (
-        purchase_objections(valuation([item(about="legacy_awards")], **gap), CRITIQUE, "100", MARGIN, {"s"})
-        == []
-    )
+def test_a_risk_without_a_figure_costs_the_standard_allowance_and_never_blocks():
+    test = price_test(valuation([item(None)]), CRITIQUE, "150", CFG, {"s"})
+    assert test["limit"] == "161.50" and test["passes"] and not test["stops"]
+    assert [(row["usd_per_share"], row["stated"]) for row in test["deductions"]] == [("10.00", False)]
+
+
+@pytest.mark.parametrize("status", ["unread", "unsupported_treatment", "not_disclosed_in_inspected_sources"])
+def test_an_unsettled_ownership_claim_is_priced_once(status):
+    gap = {"legacy_awards": claim(status)}
+    assert limit(valuation(**gap)) == "161.50"  # Nobody put a figure on it: the allowance.
+    assert limit(valuation([item("3", about="legacy_awards")], **gap)) == "167.45"  # The analyst did.
+    assert limit(valuation([item("3")], **gap)) == "158.95"  # An unrelated item does not cover it.
+
+
+def test_a_report_with_no_claim_review_pays_for_all_four():
+    value = valuation()
+    del value["normalization_review"]["claims_coverage"]
+    assert limit(value) == "136.00"
+
+
+def test_the_critic_lowers_the_price_with_numbers():
+    critique = CRITIQUE | {"value_reductions": [item("20"), item(None)]}
+    test = price_test(valuation([item("10")]), critique, "136", CFG, {"s"})
+    assert test["limit"] == "136.00" and test["passes"]
+    assert [row["from"] for row in test["deductions"]] == ["valuation", "critic", "critic"]
+
+
+def test_risks_larger_than_the_value_leave_nothing_to_pay():
+    test = price_test(valuation([item("250")]), CRITIQUE, "1", CFG, {"s"})
+    assert test["limit"] == "0.00" and not test["passes"]
 
 
 @pytest.mark.parametrize(
     "case",
-    [
-        valuation() | {"calculation_id": None},
-        valuation() | {"normalization_review": None},
-        valuation(gap=True),
-        valuation([item(None)]),
-        valuation([item("200")]),
-        # Unread means nobody looked, so no worst case can be trusted.
-        valuation([item(about="legacy_awards")], legacy_awards=claim("unread")),
-        {},
-    ],
+    [valuation() | {"calculation_id": None}, valuation() | {"normalization_review": None}, {}, None],
 )
-def test_missing_unread_or_unbounded_work_blocks_a_purchase(case):
-    assert purchase_objections(case, CRITIQUE, "1", MARGIN, {"s"})
+def test_a_missing_valuation_or_cash_flow_review_stops_a_purchase(case):
+    assert purchase_objections(case, CRITIQUE, "1", CFG, {"s"})
+    assert not price_test(case, CRITIQUE, "1", CFG, {"s"})["passes"]
 
 
 @pytest.mark.parametrize(
-    "critique",
-    [{}, None, CRITIQUE | {"unresolved_material_gaps": True}, CRITIQUE | {"evidence_ids": ["lost"]}],
+    "critique", [{}, None, CRITIQUE | {"thesis_broken": True}, CRITIQUE | {"evidence_ids": ["lost"]}]
 )
-def test_critic_keeps_its_veto(critique):
-    assert purchase_objections(valuation(), critique, "100", MARGIN, {"s"})
+def test_only_a_broken_thesis_or_a_missing_critique_stops_a_purchase(critique):
+    assert purchase_objections(valuation(), critique, "100", CFG, {"s"})
+    assert not price_test(valuation(), critique, "100", CFG, {"s"})["passes"]
+
+
+def test_reports_shaped_like_the_real_ones_still_reach_a_decision():
+    """Every real review left its amounts empty and declared its gaps open. Six of six were blocked."""
+    saved = valuation(
+        [
+            item(None, "legacy_awards") | {"worst_case_usd_per_share": None},
+            item(None, "noncontrolling_interests"),
+            item(None),
+        ],
+        legacy_awards=claim("unsupported_treatment"),
+        noncontrolling_interests=claim("not_disclosed_in_inspected_sources"),
+    )
+    del saved["open_items"][0]["stress_usd_per_share"]  # Saved under the earlier field name.
+    saved["normalization_review"]["unresolved_material_gaps"] = True
+    critique = {"unresolved_material_gaps": True, "evidence_ids": ["s"]}
+    # Saved research that called itself unresolved can never buy by itself...
+    assert price_test(saved, critique, "100", CFG, {"s"})["stops"] == [
+        "Research was saved as unresolved under the earlier rules"
+    ]
+    # ...but its numbers show whether fresh research is worth paying for.
+    numbers = without_earlier_flags(saved, critique)
+    cheap, dear = (price_test(*numbers, price, CFG, {"s"}) for price in ("100", "160"))
+    assert cheap["limit"] == dear["limit"] == "144.50"
+    assert cheap["passes"] and not dear["passes"] and not cheap["stops"]
+
+
+def test_no_calculated_valuation_is_named_as_the_reason():
+    uncalculated = valuation() | {"calculation_id": None}
+    assert purchase_objections(uncalculated, CRITIQUE, "1", CFG, {"s"}) == [
+        "Research has no calculated valuation"
+    ]
+
+
+def test_no_price_means_no_purchase():
+    assert not price_test(valuation(), CRITIQUE, None, CFG, {"s"})["passes"]
 
 
 def desk_for(price, limits=None):
@@ -103,11 +157,11 @@ def desk_for(price, limits=None):
 
 def test_lead_is_told_the_most_it_may_pay():
     desk = desk_for("150")
-    assert desk.purchase_limit() is None
-    desk.reports["valuation"] = valuation([item("10")])
-    assert desk.purchase_limit() == "161.50"
-    desk.reports["valuation"] = valuation([item(None)])
-    assert desk.purchase_limit() is None
+    assert desk.price_test()["limit"] is None
+    desk.sources = {"s": {}}
+    desk.reports = {"valuation": valuation([item("10")]), "adversarial": CRITIQUE}
+    assert desk.price_test()["limit"] == "161.50" and desk.price_test()["passes"]
+    assert not desk.price_test("161.51")["passes"]
 
 
 @pytest.mark.parametrize("wanted,kept", [("50", "19"), ("12", "12")])
@@ -137,6 +191,32 @@ def test_live_price_can_only_improve_on_the_approved_limit():
         assert priced(trade, quote, dec("0.005")).limit_price == dec(expected)
 
 
+@pytest.mark.parametrize(
+    "action,side,shown,sent",
+    [
+        ("BUY", "buy", "40", "4"),  # Real exchange quotes often show 40 shares; a tenth may be taken.
+        ("ADD", "buy", "100", "9"),
+        ("BUY", "buy", "1000", "9"),  # Plenty on display never raises the order above what was approved.
+        ("BUY", "buy", "5", "9"),  # Less than one share fits: left alone for the risk check to refuse.
+        ("BUY", "buy", None, "9"),
+        ("SELL", "sell", "40", "9"),  # A sale must close the position, so it is never cut.
+    ],
+)
+def test_purchase_is_cut_to_the_shares_on_display_never_raised(action, side, shown, sent):
+    from types import SimpleNamespace
+
+    from trader.risk import priced
+
+    class Trade(SimpleNamespace):
+        def model_copy(self, update):
+            return Trade(**{**vars(self), **update})
+
+    size = shown and dec(shown)
+    quote = SimpleNamespace(bid=dec("99"), ask=dec("100"), ask_size=size, bid_size=size)
+    trade = Trade(action=action, side=side, limit_price=dec("120"), quantity=dec("9"))
+    assert priced(trade, quote, dec("0.005"), dec("0.10")).quantity == dec(sent)
+
+
 def test_stock_costing_more_than_one_order_allows_is_watched():
     decision = {"action": "BUY", "quantity": "3", "limit_price": "2500"}
     desk_for("2500", {"max_order_usd": "2000"}).trim_order(decision)
@@ -144,10 +224,28 @@ def test_stock_costing_more_than_one_order_allows_is_watched():
 
 
 @pytest.mark.parametrize("amount", ["$3.50", "1,200", "unknown", "-1"])
-def test_worst_case_must_be_a_plain_number_and_says_so(amount):
+def test_an_amount_must_be_a_plain_number_and_says_so(amount):
     from pydantic import ValidationError
 
     from trader.claims import OpenItem
 
     with pytest.raises(ValidationError, match="plain nonnegative number"):
-        OpenItem(issue="x", claim=None, worst_case_usd_per_share=amount, basis="x", evidence_ids=["s"])
+        OpenItem(issue="x", claim=None, stress_usd_per_share=amount, basis="x", evidence_ids=["s"])
+
+
+def test_reports_saved_with_the_earlier_names_still_load():
+    from trader.claims import OpenItem
+    from trader.research_team import Critique
+
+    old = {"issue": "x", "claim": None, "worst_case_usd_per_share": "2", "basis": "x", "evidence_ids": ["s"]}
+    assert OpenItem.model_validate(old).stress_usd_per_share == "2"
+    critique = Critique.model_validate(
+        {
+            "objections": [],
+            "thesis_breakers": [],
+            "unresolved_material_gaps": True,
+            "conclusion": "x",
+            "evidence_ids": ["s"],
+        }
+    )
+    assert critique.thesis_broken is False and critique.value_reductions == []

@@ -223,7 +223,7 @@ def test_accepted_reference_never_suppresses_existing_buy_gap_veto(ready):
         {"symbol": "ACME", "run_key": "buy-cycle", "accepted_research_reference": d}
     )
     assert outcome["execution"]["status"] == "rejected"
-    assert any("Adversarial" in reason for reason in outcome["execution"]["reasons"])
+    assert any("earlier rules" in reason for reason in outcome["execution"]["reasons"])
     assert service.broker.submits == 0
 
 

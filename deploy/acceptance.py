@@ -182,12 +182,13 @@ def commit_reviewed_research(service, symbol, run_key, review):
             or valuation["calculation_id"] not in result.get("calculations", {})
             or any(valuation.get(k) is None for k in ("bear_value", "base_value", "bull_value"))
             or not normalization
-            or normalization["unresolved_material_gaps"]
+            or normalization.get("unresolved_material_gaps")
         ):
             raise ValueError("Complete research requires sourced valuation and resolved normalization")
         if not set(normalization["evidence_ids"]).issubset(ids):
             raise ValueError("Normalization cited unknown evidence")
-        if result["team_reports"]["adversarial"]["unresolved_material_gaps"]:
+        critique = result["team_reports"]["adversarial"]
+        if critique.get("unresolved_material_gaps") or critique.get("thesis_broken"):
             raise ValueError("Unresolved material gaps cannot be accepted as complete research")
         for field, role in (
             ("research", "business"),

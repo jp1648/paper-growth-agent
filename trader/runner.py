@@ -10,6 +10,7 @@ from .lifecycle import execution_end
 from .models import TERMINAL, Decision, dec, dt, now
 from .observability import traced
 from .paper_dispatch import funding_gate
+from .purchase import price_test, without_earlier_flags
 from .reports import daily_report, portfolio_report
 from .research import research_input
 from .risk import is_protective_exit
@@ -62,6 +63,8 @@ class Runner:
                 continue
             if (old < target <= price) or (price <= target < old):
                 return True, "valuation threshold crossed"
+        if self.passes_now(symbol, thesis, price):
+            return True, "earlier research supports a purchase under the current price test"
         snap = self.store.get("snapshot")
         limit = dec(snap["account"]["equity"]) * self.cfg.max_position
         for p in snap["positions"]:
@@ -69,6 +72,26 @@ class Runner:
             if p["symbol"] == symbol and dec(p["qty"]) * old <= limit < dec(p["market_value"]):
                 return True, "entry concentration breached; reassess additions"
         return False, "no material trigger"
+
+    def passes_now(self, symbol, thesis, price):
+        """A review saved before code made the purchase decision, whose own numbers now pass it.
+
+        Those reviews all ended in a wait and set their next review weeks away. Fresh research
+        records its price test, so this asks for each such review once.
+        """
+        if (
+            "price_test" in thesis
+            or thesis["decision"]["action"] not in {"HOLD", "WATCH"}
+            or symbol in self.cfg.research_only_universe
+        ):
+            return False
+        try:
+            sources = {source["id"] for source in thesis.get("research_sources", [])}
+            critique = (thesis.get("team_reports") or {}).get("adversarial")
+            reports = without_earlier_flags(thesis["valuation"], critique)
+            return price_test(*reports, price, self.cfg, sources)["passes"]
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            return False
 
     def last_price(self, symbol):
         pricing = research_input(self.service, symbol, deferred=True)

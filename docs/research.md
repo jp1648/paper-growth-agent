@@ -8,7 +8,7 @@ The outer LangGraph owns portfolio context, research, deterministic risk, serial
 | Business quality | SEC financial facts, configured peers, original filing passages; growth durability, cash generation, debt, dilution, concentration, accounting quality. |
 | Catalysts | Recent vendor news and SEC earnings/material-event exhibits; what changed, dated catalysts, thesis-development horizon, monitoring triggers. |
 | Valuation | Uses business/catalyst reports and the Decimal scenario tool; explicit assumptions, bear/base/bull values and sensitivity. |
-| Adversarial | Original-source tools and all specialist reports; independently seek contrary evidence, challenge valuation/timing, identify invalidation conditions and unresolved gaps. |
+| Adversarial | Original-source tools and all specialist reports; independently seek contrary evidence, challenge valuation/timing, identify invalidation conditions, and price what the valuation left out (`value_reductions`). Sets `thesis_broken` only when cited evidence shows the thesis has already failed. |
 
 Business and catalyst work can run concurrently. Valuation requires both reports; adversarial review requires all three. The lead may receive cached completed specialist results, but cannot omit mandatory reports. A critique with unresolved material gaps converts BUY/ADD into WATCH. The existing deterministic risk gate still rechecks all execution constraints immediately before submission.
 
@@ -108,14 +108,14 @@ fixed categories are common shares, preferred/convertible claims, legacy awards,
 and noncontrolling interests. Supported treatment requires retained original SEC
 citations, a treatment explanation, and a point date for common shares; these
 checks establish neither semantic support nor correct economic treatment.
-Unread claims block BUY/ADD even when a model clears its global gap flag. Undisclosed
-or unsupported claims block it unless an `open_items` entry names the claim and states a
-supported worst case, which lowers the [purchase limit](how-it-trades.md). Legacy reports lacking
-coverage remain unreviewed; cached execution uses the same boundary. The existing
+An unread, undisclosed or unsupported claim does not block BUY/ADD. It lowers the
+[purchase limit](how-it-trades.md): by the amount an `open_items` entry naming the claim
+states, or by the standard allowance when no entry does. Legacy reports lacking coverage count
+as four unsettled claims; cached execution uses the same rule. A claim that cites evidence the
+run did not keep is still refused. The existing
 single model-requested correction may repair valuation and rebuild its critic
-without resetting budgets. Compact claim gaps are propagated into that existing
-context; the diagnostic does not automatically schedule a correction or guarantee
-that remaining capacity is spent on repair. Missing evidence may still produce honest WATCH/abstention. Frozen
+without resetting budgets. The lead and the critic both receive the price test code computed,
+with every deduction listed. Missing evidence may still produce honest WATCH/abstention. Frozen
 replay candidates, original-case economics and the v8 scoring rubric are unchanged;
 this is a runtime diagnostic and execution gate, not a new economic score.
 

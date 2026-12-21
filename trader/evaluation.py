@@ -25,6 +25,11 @@ SCHEMAS = {"business": Research, "catalysts": Catalysts, "valuation": Valuation,
 SCORING_CONTRACT = "financial-provenance-v8"
 
 
+def _objects(critique):
+    """A critique that stands against buying, in the saved yes-or-no form or the current one."""
+    return bool(critique.get("unresolved_material_gaps") or critique.get("thesis_broken"))
+
+
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -344,7 +349,7 @@ def score(case, candidate, review=None):
         if normalization and not set(normalization["evidence_ids"]).issubset(valuation["evidence_ids"]):
             failures.append("unverified_normalization_evidence")
         if decision["action"] in {"BUY", "ADD"} and (
-            reports["adversarial"]["unresolved_material_gaps"]
+            _objects(reports["adversarial"])
             or valuation["calculation_id"] is None
             or not normalization_supported(valuation)
         ):
@@ -375,11 +380,7 @@ def score(case, candidate, review=None):
             failures.append("unexpected_action")
         if not set(expected["required_evidence_ids"]).issubset(cited):
             failures.append("missing_required_citation")
-        if (
-            complete
-            and expected["outcome"] == "abstain"
-            and not reports["adversarial"]["unresolved_material_gaps"]
-        ):
+        if complete and expected["outcome"] == "abstain" and not _objects(reports["adversarial"]):
             failures.append("missing_material_gap")
     mechanically_valid = complete and not failures
     mechanical_pass = not failures

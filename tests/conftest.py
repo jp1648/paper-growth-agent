@@ -151,6 +151,7 @@ class FixtureData:
         self.at = AT
         self.delayed, self.halted = False, False
         self.bid, self.ask = D("99.99"), D("100")
+        self.size = D("1000")
         self.news_items = []
 
     def quote(self, symbol):
@@ -158,8 +159,8 @@ class FixtureData:
             symbol=symbol,
             bid=self.bid,
             ask=self.ask,
-            bid_size=D("1000"),
-            ask_size=D("1000"),
+            bid_size=self.size,
+            ask_size=self.size,
             timestamp=self.at,
             source="offline fixture",
             feed="iex",

@@ -63,21 +63,26 @@ def is_protective_exit(decision):
     return decision.side == "sell" and decision.exit_reason in {"risk", "thesis_invalid", "catalyst_failed"}
 
 
-def priced(decision, quote, tolerance):
-    """Price a trade from the live quote, never worse than the approved limit.
+def priced(decision, quote, tolerance, participation=None):
+    """Price and size a trade from the live quote, never worse or larger than approved.
 
-    The approved limit is the most a purchase may pay or the least a sale may accept.
+    The approved limit is the most a purchase may pay or the least a sale may accept. A purchase
+    larger than the displayed shares allow is cut to what they allow, so it trades instead of waiting.
     """
     if decision.action not in {"BUY", "ADD", "REDUCE", "SELL"}:
         return decision
     cent = dec("0.01")
     if decision.side == "buy":
         live = (quote.ask * (1 + tolerance / 2)).quantize(cent, rounding=ROUND_DOWN)
-        price = min(decision.limit_price, max(live, quote.ask))
+        update = {"limit_price": min(decision.limit_price, max(live, quote.ask))}
+        if participation and quote.ask_size:
+            fits = (dec(quote.ask_size) * participation).to_integral_value(rounding=ROUND_DOWN)
+            if 1 <= fits < decision.quantity:
+                update["quantity"] = fits
     else:
         live = (quote.bid * (1 - tolerance / 2)).quantize(cent, rounding=ROUND_UP)
-        price = max(decision.limit_price, min(live, quote.bid))
-    return decision.model_copy(update={"limit_price": price})
+        update = {"limit_price": max(decision.limit_price, min(live, quote.bid))}
+    return decision.model_copy(update=update)
 
 
 def check(

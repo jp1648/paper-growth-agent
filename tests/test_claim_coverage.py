@@ -6,7 +6,8 @@ import pytest
 
 from trader.claims import ClaimsCoverage, claim_gaps, validate_claim_coverage
 from trader.config import Settings
-from trader.models import dt, dumps
+from trader.models import dec, dt, dumps
+from trader.purchase import price_test
 from trader.research_team import Budget, ResearchDesk, Valuation
 
 
@@ -102,11 +103,10 @@ def test_truthful_unread_is_valid_despite_false_global_flag_and_source_presence(
         treatment_or_gap="Point-date table precedes read cash-flow excerpt; still needs inspection",
     )
     worker.reports["valuation"] = worker.validate(Valuation, report)
-    diagnostic = worker.claims_coverage()
-    assert diagnostic["contract"] == "runtime-claims-coverage-v1"
-    assert [g["claim"] for g in diagnostic["unresolved"]] == ["common_shares"]
+    assert [g["claim"] for g in claim_gaps(worker.reports["valuation"])] == ["common_shares"]
     assert report["normalization_review"]["unresolved_material_gaps"] is False
-    assert worker.final_context()["claims_coverage"] == diagnostic
+    # No valuation was calculated here, so the lead is told a purchase is ruled out, not left to guess.
+    assert "Research has no calculated valuation" in worker.final_context()["price_test"]["stops"]
     # Retained source existence is never interpreted as inspection or semantic support.
     assert (
         "filing" in worker.sources
@@ -143,7 +143,7 @@ def test_honest_missing_states_need_no_fabricated_original_citation(status):
 
 
 @pytest.mark.parametrize("fault", ["legacy", "unread", "nested"])
-def test_cached_buy_never_bypasses_claim_completion(env, decision, fault):
+def test_cached_buy_pays_for_unsettled_claims_and_refuses_false_citations(env, decision, fault):
     from test_graph_reporting import FixtureTeam
 
     from trader.research import build_graph
@@ -162,13 +162,20 @@ def test_cached_buy_never_bypasses_claim_completion(env, decision, fault):
         coverage["legacy_awards"]["evidence_ids"] = ["unknown"]
     service.store.put("claims-cache", saved, "research_result")
     result = service.execute(decision, "claims-cache")
-    assert result["status"] == "rejected"
-    assert any("claim coverage" in reason for reason in result["reasons"])
-    assert broker.submits == 0
+    # Base value 140, bought at 100. Each unsettled claim takes 5% of base value off the limit.
+    limits = {"legacy": "95.20", "unread": "113.05", "nested": "119.00"}
+    test = price_test(saved["valuation"], saved["critique"], "100", service.cfg, {"fixture-sec-1"})
+    assert test["limit"] == limits[fault]
+    if fault == "unread":  # One unsettled claim still leaves room: the purchase goes ahead.
+        assert result["status"] == "submitted" and broker.submits == 1
+        return
+    assert result["status"] == "rejected" and broker.submits == 0
+    expected = "purchase limit" if fault == "legacy" else "claim coverage"
+    assert any(expected in reason for reason in result["reasons"])
 
 
 @pytest.mark.parametrize("action", ["BUY", "WATCH"])
-def test_false_global_flags_cannot_close_structured_gaps(env, decision, monkeypatch, action):
+def test_unread_claim_lowers_the_limit_whatever_the_lead_says(env, decision, monkeypatch, action):
     from test_research_team import team
 
     from trader.research import build_graph
@@ -187,9 +194,13 @@ def test_false_global_flags_cannot_close_structured_gaps(env, decision, monkeypa
     monkeypatch.setattr(ResearchDesk, "result", result)
     worker, _ = team(env, decision)
     result = build_graph(env[0], worker).invoke({"symbol": "ACME", "run_key": "claims-false-gap"})
-    assert result["decision"]["action"] == "WATCH"
-    assert env[1].submits == 0
-    assert result["valuation"]["normalization_review"]["unresolved_material_gaps"] is False
+    saved = env[0].store.get("claims-false-gap", "research_result")
+    (row,) = saved["price_test"]["deductions"]
+    assert (row["from"], row["claim"], row["stated"]) == ("ownership", "legacy_awards", False)
+    full = price_test({**saved["valuation"], "normalization_review": None}, None, None, env[0].cfg, set())
+    assert dec(saved["price_test"]["limit"]) < dec(full["base_value"]) * dec("0.85")
+    # The price is still below the lowered limit, so the stock is bought either way.
+    assert result["decision"]["action"] == "BUY" and env[1].submits == 1
 
 
 def test_claims_source_cutoff_cannot_be_hidden_by_earlier_point_date():
@@ -219,7 +230,8 @@ def test_actual_graph_repairs_claims_once_and_refreshes_downstream_context(env, 
             schema = kwargs["response_format"]["json_schema"]["name"]
             context = json.loads(messages[1].content)
             if schema == "Decision" and context.get("report_sha256") and not self._corrected:
-                assert context["claims_coverage"]["unresolved"][0]["claim"] == "common_shares"
+                (row,) = context["price_test"]["deductions"]
+                assert (row["from"], row["claim"]) == ("ownership", "common_shares")
                 self._corrected = True
                 msg = AIMessage(
                     content="",
@@ -239,8 +251,9 @@ def test_actual_graph_repairs_claims_once_and_refreshes_downstream_context(env, 
                 msg.usage_metadata = {"input_tokens": 100, "output_tokens": 100, "total_tokens": 200}
                 return ChatResult(generations=[ChatGeneration(message=msg)])
             if schema == "Critique" and context.get("correction"):
-                assert context["claims_coverage"]["unresolved"] == []
-                assert context["correction"]["claims_coverage"]["unresolved"][0]["claim"] == "common_shares"
+                assert context["purchase_limit_before_critique"]["deductions"] == []
+                (row,) = context["correction"]["purchase_limit_before_critique"]["deductions"]
+                assert row["claim"] == "common_shares"
                 self._fresh_critique = True
             response = super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
             msg = response.generations[0].message
@@ -327,7 +340,7 @@ def test_exhausted_single_correction_retains_unread_report_and_budget(monkeypatc
     )
     assert "insufficient remaining" in result
     assert dumps(worker.reports) == before and worker.correction is None
-    assert worker.claims_coverage()["unresolved"][0]["status"] == "unread"
+    assert claim_gaps(worker.reports["valuation"])[0]["status"] == "unread"
     assert worker.budget.tools == worker.cfg.research_max_tool_calls
     dispatch.assert_not_called()
 

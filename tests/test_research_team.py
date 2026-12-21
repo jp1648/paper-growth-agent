@@ -2400,7 +2400,7 @@ def test_initial_valuation_grant_starts_with_actual_completed_reports(monkeypatc
     )
     desk.reports = {"business": {"evidence_ids": []}, "catalysts": {"evidence_ids": []}}
     budget.role_tool_calls.update({"business": 11, "catalysts": 6})
-    monkeypatch.setattr(desk, "claims_coverage", lambda *args: {})
+    monkeypatch.setattr(desk, "limit_before_critique", lambda *args: {})
     captured = {}
 
     def fake_agent(**kwargs):
@@ -3263,7 +3263,7 @@ def test_specialist_uses_reversible_calculation_projection(correction, monkeypat
             "reports": {**desk.reports, "adversarial": {}},
             "calculations": copy.deepcopy(original),
         }
-    monkeypatch.setattr(desk, "claims_coverage", lambda *args: {})
+    monkeypatch.setattr(desk, "limit_before_critique", lambda *args: {})
     monkeypatch.setattr(desk, "correction_valuation_provenance", dict)
     monkeypatch.setattr(desk, "correction_source_handoff", lambda *args: {})
     monkeypatch.setattr(desk, "agent", lambda *args: object())

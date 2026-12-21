@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .models import Decision, dec, dt, dumps, now
 from .observability import traced
+from .purchase import unsupported_purchase
 
 
 class GraphState(TypedDict, total=False):
@@ -144,6 +145,7 @@ def commit_research(store, state, result, *, review=None):
                 },
                 "evidence_ids": sorted(x["id"] for x in result["evidence"]["sources"]),
                 "valuation": result["valuation"],
+                "price_test": result.get("price_test"),
                 "team_reports": result["team_reports"],
                 "team_report_times": result.get("team_report_times", {}),
                 "research_sources": result["evidence"]["sources"],
@@ -290,9 +292,11 @@ def build_graph(service, team, *, research_client=None):
         ):
             if not output["evidence_ids"] or not set(output["evidence_ids"]).issubset(ids):
                 raise ValueError("Research/decision cited unknown evidence")
-        if result["critique"]["unresolved_material_gaps"] and proposal.action in {"BUY", "ADD"}:
+        # The desk already applied this rule; no other path to a saved result may skip it.
+        refused = unsupported_purchase(result, service.cfg)
+        if refused:
             result["decision"].update(action="WATCH", quantity="0")
-            store.log("adversarial_veto", {"symbol": s["symbol"], "critique": result["critique"]})
+            store.log("research_veto", {"symbol": s["symbol"], "reason": "; ".join(refused)})
         legacy = store.get(s["run_key"], "graph_decision")
         if legacy and legacy != result["decision"]:
             raise ValueError("Run key already has a different immutable decision")
