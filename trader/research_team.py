@@ -58,7 +58,7 @@ from .financials import (
     valuation_components,
     valuation_diagnostics,
 )
-from .models import NEWS_TRIGGER, Decision, Model, dec, dt, dumps, now
+from .models import NEWS_TRIGGER, ZERO, Decision, Model, dec, dt, dumps, now
 from .observability import TracePersistenceError, emit, traced
 from .purchase import price_test
 from .research_projection import project_revision_history, share_context_fields
@@ -121,6 +121,9 @@ NormalizationAlternative = Annotated[
     Field(discriminator="kind"),
 ]
 _ALTERNATIVE_ADAPTER = TypeAdapter(NormalizationAlternative)
+
+
+NO_ROOM = "No room for one share within the order, cash, position and sector limits"
 
 
 class Research(Model):
@@ -3854,20 +3857,39 @@ class ResearchDesk:
         return self.result(output)
 
     def most_shares(self, limit_price):
-        """Largest purchase one order allows, or None when no order limit was supplied.
+        """Largest purchase the order, cash, position and sector limits allow together.
 
+        None when no order limit was supplied. A purchase the risk check is certain to refuse
+        would sit as a plan that never trades and is researched again, so it is never proposed.
         The order is priced from the live market and refused once the price has moved by
         price_trigger since research, so it can cost at most that much more than the reference.
         """
-        allowed = self.context["portfolio"].get("limits", {}).get("max_order_usd")
+        portfolio = self.context["portfolio"]
+        allowed = portfolio.get("limits", {}).get("max_order_usd")
         if allowed is None:
             return None
         price, reference = dec(limit_price), self.reference_price()
         if reference is not None:
             ceiling = dec(reference) * (1 + self.cfg.price_trigger) * (1 + self.cfg.price_tolerance)
             price = min(price, ceiling)
-        # Leave room for equity to slip before the order is checked again.
-        return dec(allowed) * dec("0.98") // price
+        slack = dec("0.98")  # Leave room for equity to slip before the order is checked again.
+        room = dec(allowed) * slack
+        if portfolio.get("available_capital") is not None:
+            room = min(room, dec(portfolio["available_capital"]) - self.cfg.fee_buffer)
+        snapshot = portfolio.get("snapshot") or {}
+        equity = (snapshot.get("account") or {}).get("equity")
+        if equity is not None:
+            symbol = self.context["symbol"]
+            values = {p["symbol"]: max(ZERO, dec(p["market_value"])) for p in snapshot.get("positions") or []}
+            held = {name for name, value in values.items() if value > 0}
+            if symbol not in held and len(held) >= self.cfg.max_positions:
+                return ZERO
+            room = min(room, dec(equity) * self.cfg.max_position * slack - values.get(symbol, ZERO))
+            sectors = {name: security.sector for name, security in self.cfg.universe.items()}
+            if symbol in sectors:
+                sector = sum((v for name, v in values.items() if sectors.get(name) == sectors[symbol]), ZERO)
+                room = min(room, dec(equity) * self.cfg.max_sector * slack - sector)
+        return max(room, ZERO) // price
 
     def code_purchase(self, decision, test):
         """Buy when research passes the price test, even if the lead proposed to wait.
@@ -3876,7 +3898,10 @@ class ResearchDesk:
         one way to stop this: exit_reason thesis_invalid, for a thesis that has already failed.
         """
         most = self.most_shares(test["limit"])
-        if most is None or most < 1 or dec(test["limit"]) < 1:
+        if most is None or dec(test["limit"]) < 1:
+            return
+        if most < 1:
+            self.budget.events.append(("code_purchase_refused", {"reason": NO_ROOM}))
             return
         proposed = {key: decision[key] for key in ("action", "why_now")}
         days = (dt(decision["next_review"]) - (self.evaluation_at or now())).days
@@ -3890,7 +3915,7 @@ class ResearchDesk:
             Decision.model_validate({**decision, **purchase})
         except ValueError as error:
             # Paid research is never lost to this step: the lead's own decision stands.
-            self.budget.events.append(("code_purchase_refused", {"error": str(error)[:500]}))
+            self.budget.events.append(("code_purchase_refused", {"reason": str(error)[:500]}))
             return
         decision.update(purchase)
         self.budget.events.append(("code_purchase", {"lead_proposed": proposed, "price_test": test}))
@@ -3901,9 +3926,7 @@ class ResearchDesk:
         if most is None:
             return
         if most < 1:
-            self.budget.events.append(
-                ("research_veto", {"reason": "One share costs more than one order may"})
-            )
+            self.budget.events.append(("research_veto", {"reason": NO_ROOM}))
             decision.update(action="WATCH", quantity="0")
         elif most < dec(decision["quantity"]):
             self.budget.events.append(
@@ -3932,6 +3955,8 @@ class ResearchDesk:
             objections = test["stops"] or [
                 f"Price ${test['price']} is above the research purchase limit of ${test['limit']}"
             ]
+        elif buying and dec(test["limit"]) < 1:
+            objections = ["Research purchase limit is below the $1 minimum order price"]
         if objections:
             self.budget.events.append(
                 ("research_veto", {"reason": "; ".join(objections), "action": decision["action"]})

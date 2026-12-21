@@ -179,7 +179,9 @@ def diagnose(run, cfg):
             else f"Price ${price} is above the limit of ${test['limit']}: do not buy",
         )
     vetoes = [
-        body.get("reason", kind) for kind, body in events if kind in {"research_veto", "adversarial_veto"}
+        body.get("reason", kind)
+        for kind, body in events
+        if kind in {"research_veto", "adversarial_veto", "code_purchase_refused"}
     ]
     by_code = any(kind == "code_purchase" for kind, _ in events)
     step(

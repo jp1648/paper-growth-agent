@@ -143,16 +143,64 @@ def test_no_price_means_no_purchase():
     assert not price_test(valuation(), CRITIQUE, None, CFG, {"s"})["passes"]
 
 
-def desk_for(price, limits=None):
-    from trader.config import Settings
+def desk_for(price, limits=None, **portfolio):
+    from trader.config import Security, Settings
     from trader.research_team import Budget, ResearchDesk
 
     context = {
         "symbol": "ACME",
-        "portfolio": {"limits": limits or {}},
+        "portfolio": {"limits": limits or {}, **portfolio},
         "research_reference": {"price": price},
     }
-    return ResearchDesk(Settings(), None, context, {"sources": []}, Budget(Settings()), None)
+    cfg = Settings(universe={name: Security(sector="Technology", cik="1") for name in ("ACME", "PEER")})
+    return ResearchDesk(cfg, None, context, {"sources": []}, Budget(cfg), None)
+
+
+def holding(symbol, value):
+    return {"symbol": symbol, "qty": "1", "market_value": value}
+
+
+@pytest.mark.parametrize(
+    ("portfolio", "most"),
+    [
+        ({}, "19"),  # $2,000 per order, less 2% slack, at $100.
+        ({"available_capital": "301"}, "3"),  # Cash, less the $1 fee buffer.
+        ({"available_capital": "50"}, "0"),
+        # Equity $100,000: one position may reach 10%, one sector 40%, both less 2% slack.
+        ({"snapshot": {"account": {"equity": "100000"}, "positions": [holding("ACME", "9500")]}}, "3"),
+        ({"snapshot": {"account": {"equity": "100000"}, "positions": [holding("PEER", "38900")]}}, "3"),
+        (
+            {
+                "snapshot": {
+                    "account": {"equity": "100000"},
+                    "positions": [holding(f"S{i}", "100") for i in range(10)],
+                }
+            },
+            "0",  # Ten names are held already; an eleventh would be refused.
+        ),
+    ],
+)
+def test_purchase_is_sized_to_the_room_the_portfolio_has(portfolio, most):
+    desk = desk_for("100", {"max_order_usd": "2000"}, **portfolio)
+    assert desk.most_shares("100") == dec(most)
+
+
+def test_default_allowance_keeps_the_fingerprint_existing_records_are_bound_to():
+    from trader.config import Settings
+    from trader.paper_dispatch import fingerprint
+
+    assert "unquantified_risk_allowance" not in Settings().model_dump(mode="json")
+    changed = Settings(unquantified_risk_allowance=dec("0.08"))
+    assert changed.model_dump(mode="json")["unquantified_risk_allowance"] == "0.08"
+    assert fingerprint(changed) != fingerprint(Settings())
+
+
+def test_code_does_not_plan_a_purchase_the_risk_check_would_refuse():
+    desk = desk_for("100", {"max_order_usd": "2000"}, available_capital="50")
+    decision = {"action": "WATCH", "why_now": "Scripted", "quantity": "0"}
+    desk.code_purchase(decision, {"limit": "120.00"})
+    assert decision["action"] == "WATCH"
+    assert desk.budget.events[-1][0] == "code_purchase_refused"
 
 
 def test_lead_is_told_the_most_it_may_pay():

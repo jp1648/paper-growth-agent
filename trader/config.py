@@ -29,11 +29,17 @@ OPTIONAL_DEFAULTS = {
     "research_specialist_turns": None,
     "overnight_research_hour": None,
     "research_screen_ratio": None,
+    "unquantified_risk_allowance": Decimal("0.05"),
 }
 
 
 def _omit_unset(data):
-    return {k: v for k, v in data.items() if k not in OPTIONAL_DEFAULTS or v != OPTIONAL_DEFAULTS[k]}
+    # JSON output carries decimals as text, so compare as text when the default is a decimal.
+    def unset(key, value):
+        default = OPTIONAL_DEFAULTS[key]
+        return str(value) == str(default) if isinstance(default, Decimal) else value == default
+
+    return {k: v for k, v in data.items() if k not in OPTIONAL_DEFAULTS or not unset(k, v)}
 
 
 def _check_cache_ceilings(rates):

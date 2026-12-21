@@ -51,6 +51,7 @@ class Analysts(BaseChatModel):
 
     desks: list
     lead: str = "WATCH"  # What the lead proposes. The real ones waited every time.
+    limit: str | None = None  # The lead's limit price; the reference price when not given.
     exit_reason: str = "none"
     broken: bool = False  # The critic says the thesis has already failed.
     cited: bool = True  # The critic cites evidence the run kept.
@@ -174,7 +175,7 @@ class Analysts(BaseChatModel):
             "symbol": desk.context["symbol"],
             "action": self.lead,
             "quantity": "1" if self.lead == "BUY" else "0",
-            "limit_price": desk.reference_price(),
+            "limit_price": self.limit or desk.reference_price(),
             "exit_reason": self.exit_reason,
             "next_review": "2027-01-10T15:00:00Z",
             "evidence_ids": refs,
@@ -343,6 +344,13 @@ def test_lead_who_buys_gets_the_limit_code_computed(rehearse, env):
     assert "made by code" not in step(report, "decision")["detail"]
     (intent,) = env[0].store.items("intent")
     assert intent["approved_limit_price"] == desk.price_test()["limit"]
+
+
+def test_limit_below_the_minimum_order_price_is_a_wait_not_a_lost_run(rehearse):
+    # Base value 96.03 less 95.00 leaves a limit of 87 cents, and an order must be priced at $1 or more.
+    report, broker, _ = rehearse("PG", "0.50", lead="BUY", limit="1.00", reductions=[("Collapse", "95.00")])
+    assert broker.submits == 0 and step(report, "decision")["detail"] == "WATCH", render(report)
+    assert "below the $1 minimum" in step(report, "decision")["vetoes"][0]
 
 
 def test_thin_quote_gets_a_smaller_order_not_an_endless_wait(rehearse):

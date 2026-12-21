@@ -55,6 +55,9 @@ Code makes the decision. The lead writes the case and may propose anything, but:
 - If the lead proposes a purchase above the limit, code refuses it.
 - If the lead proposes to wait while the test passes, code buys anyway. The purchase is one
   order of at most `max_order_equity`, priced at the limit.
+- Every purchase is sized to fit the cash, position, sector and position-count limits. With no
+  room for one share, no purchase is planned; the saved run says so.
+- A limit below $1 cannot be ordered, so it is a wait.
 - The lead can stop that purchase one way: `exit_reason = "thesis_invalid"`, for a thesis that
   cited evidence shows has already failed.
 - A research-only stock is never bought.

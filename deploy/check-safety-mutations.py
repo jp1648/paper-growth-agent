@@ -85,6 +85,16 @@ MUTATIONS = {
         'decision["limit_price"] = test["limit"]',
         "pass",
     ),
+    "minimum_order_price": (
+        "trader/research_team.py",
+        'elif buying and dec(test["limit"]) < 1:',
+        "elif False:",
+    ),
+    "purchase_fits_cash": (
+        "trader/research_team.py",
+        'room = min(room, dec(portfolio["available_capital"]) - self.cfg.fee_buffer)',
+        "pass",
+    ),
     "lead_can_stop_purchase": (
         "trader/research_team.py",
         'and decision["exit_reason"] != "thesis_invalid"',
