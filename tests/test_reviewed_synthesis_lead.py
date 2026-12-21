@@ -224,6 +224,6 @@ def test_actual_synthesis_request_requires_supported_policy_comparison_without_f
         "Do not invent a threshold",
         "or force SELL",
         "historical reference",
-        "Original material gaps still block BUY/ADD",
+        "Purchases follow the supplied price_test",
     ):
         assert requirement in prompt

@@ -472,21 +472,25 @@ def cash_flow_diagnostics(source, period_end, cutoff, capital_expenditure_source
     return result
 
 
-def normalization_supported(valuation):
+def cash_flow_reviewed(valuation):
+    """The valuation explains its cash-flow basis from evidence it cites."""
     review = valuation.get("normalization_review")
-    if not isinstance(review, dict) or review.get("unresolved_material_gaps") is not False:
-        return False
-    if any(
-        not isinstance(review.get(key), str) or not review[key].strip()
-        for key in ("cash_flow_basis", "debt_and_cash", "dilution_and_sbc", "nonrecurring_items")
-    ):
-        return False
-    refs = review.get("evidence_ids")
+    refs = review.get("evidence_ids") if isinstance(review, dict) else None
     return (
         isinstance(refs, list)
         and bool(refs)
         and all(isinstance(ref, str) and ref in valuation.get("evidence_ids", []) for ref in refs)
+        and all(
+            isinstance(review.get(key), str) and review[key].strip()
+            for key in ("cash_flow_basis", "debt_and_cash", "dilution_and_sbc", "nonrecurring_items")
+        )
     )
+
+
+def normalization_supported(valuation):
+    """Frozen replay scoring: reviewed, and not flagged open by a report saved with that flag."""
+    review = valuation.get("normalization_review")
+    return cash_flow_reviewed(valuation) and review.get("unresolved_material_gaps") is not True
 
 
 def valuation_diagnostics(inputs, target_price, discount_rates=None):

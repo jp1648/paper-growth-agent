@@ -73,8 +73,10 @@ def test_risk_rejects(env, decision, case, expected):
     elif case == "unknown_halt":
         data.halted = None
     elif case == "concentration":
+        data.size = D("100000")  # Enough shares on display that the order is not cut to fit them.
         decision = decision.model_copy(update={"quantity": D("101")})
     elif case == "cash":
+        data.size = D("100000")
         decision = decision.model_copy(update={"quantity": D("1001")})
     elif case == "turnover":
         service.cfg.turnover_30d = D("0.001")

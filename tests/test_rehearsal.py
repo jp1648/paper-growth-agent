@@ -1,7 +1,8 @@
 """The whole product without AI: SEC response, code valuation, reports, gates, next open, order.
 
 Company numbers are filed public facts. Filing pages, analysts, prices and the broker are scripted.
-The scripted lead always asks to buy, so every refusal below is made by code.
+The scripted analysts behave like the real ones did: they leave risks without a figure and the lead
+always proposes to wait. Every purchase and every refusal below is therefore made by code.
 """
 
 import json
@@ -49,8 +50,14 @@ class Analysts(BaseChatModel):
     """Fixed answers. Uses only what code hands over, so no analyst needs a tool call."""
 
     desks: list
-    critic_gap: bool = False
-    open_claim: str | None = None
+    lead: str = "WATCH"  # What the lead proposes. The real ones waited every time.
+    limit: str | None = None  # The lead's limit price; the reference price when not given.
+    exit_reason: str = "none"
+    broken: bool = False  # The critic says the thesis has already failed.
+    cited: bool = True  # The critic cites evidence the run kept.
+    open_claim: str | None = None  # An ownership claim the valuation analyst left unread.
+    open_items: tuple = ()  # Risks the valuation analyst names: (issue, figure or None).
+    reductions: tuple = ()  # Risks the critic names: (issue, figure or None).
     choose: int | None = 0
 
     @property
@@ -133,18 +140,32 @@ class Analysts(BaseChatModel):
                 "debt_and_cash": "Scripted",
                 "dilution_and_sbc": "Scripted",
                 "nonrecurring_items": "Scripted",
-                "unresolved_material_gaps": False,
                 "evidence_ids": refs,
             },
+            "open_items": self.items(self.open_items, refs),
         }
+
+    @staticmethod
+    def items(named, refs):
+        return [
+            {
+                "issue": issue,
+                "claim": None,
+                "stress_usd_per_share": amount,
+                "basis": "Scripted",
+                "evidence_ids": refs,
+            }
+            for issue, amount in named
+        ]
 
     def critique(self, desk, refs, pages):
         return {
             "objections": ["Scripted"],
             "thesis_breakers": [],
-            "unresolved_material_gaps": self.critic_gap,
-            "conclusion": "Scripted",
-            "evidence_ids": refs,
+            "value_reductions": self.items(self.reductions, refs),
+            "thesis_broken": self.broken,
+            "conclusion": "No purchase limit is supportable until the open questions are closed.",
+            "evidence_ids": refs if self.cited else ["never-retained"],
         }
 
     def decision(self, desk, refs, pages):
@@ -152,8 +173,10 @@ class Analysts(BaseChatModel):
         return {
             **saved,
             "symbol": desk.context["symbol"],
-            "quantity": "1",
-            "limit_price": desk.reference_price(),
+            "action": self.lead,
+            "quantity": "1" if self.lead == "BUY" else "0",
+            "limit_price": self.limit or desk.reference_price(),
+            "exit_reason": self.exit_reason,
             "next_review": "2027-01-10T15:00:00Z",
             "evidence_ids": refs,
         }
@@ -172,11 +195,14 @@ def rehearse(env, monkeypatch):
 
     monkeypatch.setattr(ResearchDesk, "prepare", captured)
 
-    def run(symbol, price, *, facts=None, pages=PAGES, **script):
+    def run(symbol, price, *, facts=None, pages=PAGES, shown="1000", research_only=False, **script):
         company = COMPANIES[symbol]
         facts = facts or company["facts"]
         cfg = service.cfg
         cfg.universe = {symbol: Security(sector="Technology", cik=str(company["cik"]))}
+        if research_only:
+            cfg.universe, cfg.research_only_universe = {}, cfg.universe
+        data.size = dec(shown)
         cfg.sec_user_agent = "offline test@example.com"
         cfg.overnight_research_hour = 22
         cfg.max_spread_fraction = dec("1")
@@ -234,39 +260,104 @@ def test_every_company_finishes_with_a_clear_no_at_its_real_price(rehearse, symb
     report, broker, desk = rehearse(symbol, PRICES[symbol])
     assert report["conclusion"] == "do_not_buy" and broker.submits == 0
     assert len(desk.starting_valuation["sections"]) == 5
-    for name in (
-        "evidence",
-        "starting valuation",
-        "calculations repeat",
-        "chosen valuation",
-        "ownership claims",
-    ):
+    for name in ("evidence", "starting valuation", "calculations repeat", "chosen valuation", "stops"):
         assert step(report, name)["status"] == "pass", render(report)
-    assert step(report, "decision")["vetoes"] and "purchase limit" in step(report, "decision")["vetoes"][0]
+    assert "above the limit" in step(report, "price test")["detail"]
     assert desk.budget.tools == 4  # Delegations only: the filing pages cost no analyst call.
 
 
 @pytest.mark.parametrize("symbol", sorted(COMPANIES))
 def test_every_company_is_bought_at_the_open_when_cheap_enough(rehearse, symbol):
+    # The lead proposes to wait and no analyst prices a risk, exactly as in the real runs that never traded.
     report, broker, _ = rehearse(symbol, "40.00")
     assert report["conclusion"] == "buy", render(report)
-    assert broker.submits == 1 and next(iter(broker.orders.values()))["symbol"] == symbol
+    assert "made by code" in step(report, "decision")["detail"]
+    (order,) = broker.orders.values()
+    assert order["symbol"] == symbol and dec(order["qty"]) * dec("40") <= dec("2000")
     assert step(report, "execution")["detail"] == "submitted"
 
 
+def test_doubt_lowers_the_price_instead_of_blocking(rehearse):
+    """Unpriced doubts cost the standard allowance each; priced ones cost what the analyst said."""
+    doubts = {
+        "open_claim": "legacy_awards",
+        "open_items": [("Pension funding", None), ("Restructuring", "4.00")],
+        "reductions": [("Tariffs", "3.00"), ("Private-label share loss", None)],
+    }
+    report, broker, desk = rehearse("PG", "40.00", **doubts)
+    test = desk.price_test()
+    base, allowance = dec(test["base_value"]), dec(test["base_value"]) * dec("0.05")
+    assert [(row["from"], row["stated"]) for row in test["deductions"]] == [
+        ("valuation", False),
+        ("valuation", True),
+        ("critic", True),
+        ("critic", False),
+        ("ownership", False),
+    ]
+    expected = (base - 3 * allowance - 7) * dec("0.85")
+    assert abs(dec(test["limit"]) - expected) < dec("0.05")  # Each amount is rounded to cents.
+    assert report["conclusion"] == "buy" and broker.submits == 1, render(report)
+    assert len(step(report, "most we may pay")["deductions"]) == 5
+
+
+@pytest.mark.parametrize(("reductions", "bought"), [([], True), ([("Tariffs", "12.00")], False)])
+def test_enough_doubt_makes_a_cheap_looking_stock_a_clear_no(rehearse, reductions, bought):
+    report, broker, _ = rehearse("PG", "75.00", reductions=reductions)
+    assert report["conclusion"] == ("buy" if bought else "do_not_buy"), render(report)
+    assert broker.submits == int(bought)
+
+
 @pytest.mark.parametrize(
-    ("script", "failed"),
+    ("script", "problem", "conclusion"),
     [
-        ({"critic_gap": True}, "critic"),
-        ({"open_claim": "legacy_awards"}, "ownership claims"),
-        ({"choose": None}, "chosen valuation"),
+        ({"broken": True}, "stops", "stopped"),
+        ({"cited": False}, "run finished", "unfinished"),  # Refused before any decision exists.
+        ({"choose": None}, "chosen valuation", "unfinished"),
     ],
 )
-def test_each_open_gap_blocks_a_cheap_stock_and_is_named(rehearse, script, failed):
+def test_only_hard_stops_block_a_cheap_stock_and_each_is_named(rehearse, script, problem, conclusion):
     report, broker, _ = rehearse("PG", "40.00", **script)
     assert broker.submits == 0
-    assert report["first_problem"] == failed
-    assert report["conclusion"] == ("unfinished" if failed == "chosen valuation" else "blocked")
+    assert (report["first_problem"], report["conclusion"]) == (problem, conclusion), render(report)
+
+
+def test_lead_can_stop_a_purchase_only_by_calling_the_thesis_invalid(rehearse):
+    report, broker, _ = rehearse("PG", "40.00", exit_reason="thesis_invalid")
+    assert broker.submits == 0 and report["conclusion"] == "do_not_buy", render(report)
+    assert "at or below the limit" in step(report, "price test")["detail"]  # Price alone would buy.
+
+
+def test_research_only_company_is_never_bought(rehearse):
+    report, broker, _ = rehearse("PG", "40.00", research_only=True)
+    assert broker.submits == 0 and step(report, "decision")["detail"] == "WATCH", render(report)
+
+
+def test_lead_asking_to_buy_above_the_limit_is_refused_by_code(rehearse):
+    report, broker, _ = rehearse("PG", PRICES["PG"], lead="BUY")
+    assert broker.submits == 0 and report["conclusion"] == "do_not_buy"
+    assert "purchase limit" in step(report, "decision")["vetoes"][0]
+
+
+def test_lead_who_buys_gets_the_limit_code_computed(rehearse, env):
+    report, broker, desk = rehearse("PG", "40.00", lead="BUY")  # The scripted lead proposes a $40 limit.
+    assert report["conclusion"] == "buy" and broker.submits == 1, render(report)
+    assert "made by code" not in step(report, "decision")["detail"]
+    (intent,) = env[0].store.items("intent")
+    assert intent["approved_limit_price"] == desk.price_test()["limit"]
+
+
+def test_limit_below_the_minimum_order_price_is_a_wait_not_a_lost_run(rehearse):
+    # Base value 96.03 less 95.00 leaves a limit of 87 cents, and an order must be priced at $1 or more.
+    report, broker, _ = rehearse("PG", "0.50", lead="BUY", limit="1.00", reductions=[("Collapse", "95.00")])
+    assert broker.submits == 0 and step(report, "decision")["detail"] == "WATCH", render(report)
+    assert "below the $1 minimum" in step(report, "decision")["vetoes"][0]
+
+
+def test_thin_quote_gets_a_smaller_order_not_an_endless_wait(rehearse):
+    # The exchange feed usually shows about 40 shares, and one order may take a tenth of them.
+    report, broker, _ = rehearse("PG", "40.00", shown="40")
+    (order,) = broker.orders.values()
+    assert order["qty"] == "4" and report["conclusion"] == "buy", render(report)
 
 
 def test_missing_filed_facts_are_explained_and_never_guessed(rehearse):

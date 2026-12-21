@@ -5,9 +5,8 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
-from .financials import normalization_supported
-from .models import dt, dumps
-from .purchase import purchase_limit, unbounded_claims
+from .models import ZERO, dec, dt, dumps
+from .purchase import earlier_flags, price_test, without_earlier_flags
 from .valuation_baseline import price_check
 
 
@@ -154,35 +153,46 @@ def diagnose(run, cfg):
     )
     comparison = price_check(calculations, price, valuation.get("calculation_id"))
     step("price against value", None, comparison["status"], price=price, cases=comparison["cases"])
-    open_claims = [gap["claim"] + ": " + gap["status"] for gap in unbounded_claims(valuation)]
-    step("ownership claims", not open_claims, ", ".join(open_claims) or "All settled, or given a worst case")
-    items = valuation.get("open_items", [])
-    bounded = all(item["worst_case_usd_per_share"] is not None for item in items)
+    # Recomputed with today's rule and settings, so an older run shows what it would decide now.
+    earlier = earlier_flags(valuation, critique)
+    test = price_test(
+        *without_earlier_flags(valuation, critique), price, cfg, {source["id"] for source in sources}
+    )
     if chosen:
+        rows = test["deductions"]
+        taken = sum((dec(row["usd_per_share"]) for row in rows), ZERO)
+        assumed = sum(not row["stated"] for row in rows)
         step(
             "most we may pay",
-            bounded,
-            f"${purchase_limit(valuation, cfg.buy_margin_of_safety)} after {len(items)} worst cases and the margin"
-            if bounded
-            else "An open question has no worst case",
+            True,
+            f"${test['limit']}: base ${test['base_value']}, less ${taken} for {len(rows)} risks "
+            f"({assumed} at the standard allowance), less the {float(cfg.buy_margin_of_safety):.0%} margin",
+            deductions=[f"${row['usd_per_share']} {row['from']}: {row['issue'][:90]}" for row in rows],
         )
-    normalized = normalization_supported(valuation)
-    step(
-        "cash-flow review",
-        normalized,
-        "Supported" if normalized else "Missing or has unresolved material gaps",
-    )
-    unresolved = critique.get("unresolved_material_gaps")
-    step(
-        "critic",
-        unresolved is False,
-        "No gap that could change the action" if unresolved is False else "Material gaps left open",
-        objections=critique.get("objections", [])[:4],
-    )
+    step("stops", not test["stops"], "; ".join(test["stops"]) or "Nothing rules a purchase out")
+    if chosen and not test["stops"]:
+        step(
+            "price test",
+            None,
+            f"Price ${price} is at or below the limit: buy"
+            if test["passes"]
+            else f"Price ${price} is above the limit of ${test['limit']}: do not buy",
+        )
     vetoes = [
-        body.get("reason", kind) for kind, body in events if kind in {"research_veto", "adversarial_veto"}
+        body.get("reason", kind)
+        for kind, body in events
+        if kind in {"research_veto", "adversarial_veto", "code_purchase_refused"}
     ]
-    step("decision", bool(decision), decision.get("action", "No decision was saved"), vetoes=vetoes)
+    by_code = any(kind == "code_purchase" for kind, _ in events)
+    step(
+        "decision",
+        bool(decision),
+        decision.get("action", "No decision was saved")
+        + (", made by code after the lead proposed to wait" if by_code else "")
+        + (", decided under the earlier rules" if earlier else ""),
+        vetoes=vetoes,
+        critic_objections=critique.get("objections", [])[:4],
+    )
     if run.get("execution"):
         execution = run["execution"]
         step(
@@ -220,10 +230,12 @@ def diagnose(run, cfg):
         conclusion = "buy"
     elif decision["action"] in {"SELL", "REDUCE"}:
         conclusion = "sell"
-    elif comparison["status"] in {"price_above_every_tested_value", "price_above_every_base_value"}:
-        conclusion = "do_not_buy"  # Open gaps cannot permit a buy above value.
+    elif test["stops"]:
+        conclusion = "stopped"
+    elif test["passes"] and decision.get("exit_reason") != "thesis_invalid":
+        conclusion = "would_buy_now"  # An older run, or a stock we only research.
     else:
-        conclusion = "blocked" if blocked else "do_not_buy"
+        conclusion = "do_not_buy"
     return {
         "run_key": run.get("run_key"),
         "symbol": audit["symbol"],
@@ -245,9 +257,10 @@ def render(report):
         for key in (
             "price_comparison",
             "gaps",
+            "deductions",
             "vetoes",
             "reasons",
-            "objections",
+            "critic_objections",
             "by_role",
             "calls_by_role",
         ):

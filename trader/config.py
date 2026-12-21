@@ -29,11 +29,17 @@ OPTIONAL_DEFAULTS = {
     "research_specialist_turns": None,
     "overnight_research_hour": None,
     "research_screen_ratio": None,
+    "unquantified_risk_allowance": Decimal("0.05"),
 }
 
 
 def _omit_unset(data):
-    return {k: v for k, v in data.items() if k not in OPTIONAL_DEFAULTS or v != OPTIONAL_DEFAULTS[k]}
+    # JSON output carries decimals as text, so compare as text when the default is a decimal.
+    def unset(key, value):
+        default = OPTIONAL_DEFAULTS[key]
+        return str(value) == str(default) if isinstance(default, Decimal) else value == default
+
+    return {k: v for k, v in data.items() if k not in OPTIONAL_DEFAULTS or not unset(k, v)}
 
 
 def _check_cache_ceilings(rates):
@@ -126,6 +132,8 @@ class Settings(Model):
     max_quote_participation: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
     # Discount to researched value required before any purchase.
     buy_margin_of_safety: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
+    # Share of base value taken off for each risk nobody could put a number on.
+    unquantified_risk_allowance: Decimal = Field(default=Decimal("0.05"), ge=0, lt=1)
     max_order_equity: Decimal = Field(default=Decimal("0.02"), gt=0, le=1)
     fee_buffer: Decimal = Field(default=Decimal(1), ge=0)
     quote_max_age_seconds: int = Field(default=60, ge=1, le=300)

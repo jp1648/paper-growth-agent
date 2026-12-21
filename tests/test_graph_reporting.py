@@ -109,6 +109,43 @@ def test_unknown_evidence_cannot_generate_order(env, decision):
     assert broker.submits == 0
 
 
+@pytest.mark.parametrize(
+    ("change", "researched"),
+    [
+        ({}, True),  # Blocked under the earlier rules, yet its own numbers support a purchase.
+        ({"price_test": None}, False),  # Already decided under the current rule: asked only once.
+        ({"base": "110"}, False),  # Limit 93.50 is below the price: nothing to gain from paying again.
+        ({"action": "BUY"}, False),
+        ({"research_only": True}, False),
+        ({"sources": []}, False),  # A critique whose evidence was not kept supports nothing.
+    ],
+)
+def test_earlier_wait_is_researched_again_once_when_its_numbers_now_pass(env, decision, change, researched):
+    service, _, data = env
+    reports = FixtureTeam(decision).run({"symbol": "ACME"})["team_reports"]
+    reports["valuation"]["base_value"] = change.get("base", "140")
+    reports["valuation"]["normalization_review"]["unresolved_material_gaps"] = True
+    reports["adversarial"]["unresolved_material_gaps"] = True
+    waiting = decision.model_copy(update={"action": change.get("action", "WATCH")})
+    thesis = {
+        "reviewed_at": (AT - timedelta(hours=1)).isoformat(),
+        "decision": waiting.model_dump(mode="json"),
+        "reference_price": "100",
+        "valuation": reports["valuation"],
+        "team_reports": reports,
+        "research_sources": change.get("sources", [{"id": "fixture-sec-1"}]),
+        **({"price_test": None} if "price_test" in change else {}),
+    }
+    service.store.put("ACME", thesis, "thesis")
+    if change.get("research_only"):
+        service.cfg.universe, service.cfg.research_only_universe = {}, service.cfg.universe
+    data.ask = D("101")
+    due = Runner(service, None).due("ACME", "intraday")
+    assert due[0] is researched
+    if researched:
+        assert due[1] == "earlier research supports a purchase under the current price test"
+
+
 def test_price_tick_below_threshold_does_not_research(env, decision):
     service, _, data = env
     service.store.put(

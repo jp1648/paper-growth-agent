@@ -14,6 +14,7 @@ from .evidence import EvidenceProvider
 from .models import NEWS_TRIGGER, Decision, dec, dumps, now
 from .observability import emit
 from .paper_dispatch import fingerprint, funding_gate
+from .purchase import unsupported_purchase
 from .research_checkpoint import PausedOperation, ResearchCancelled, ResearchCheckpoint
 from .research_journal import AmbiguousOperation, BindingMismatch, Journal, JournalBusy, JournalError
 from .research_team import ROLES, Budget, ResearchDesk, ResearchLimit, ResearchStageYield
@@ -560,13 +561,13 @@ class ResearchStages:
             "quote": self.context.get("quote"),
             "research_reference": self.context.get("research_reference"),
         }
-        proposal = Decision.model_validate(result["decision"])
-        if result["critique"]["unresolved_material_gaps"] and proposal.action in {"BUY", "ADD"}:
+        Decision.model_validate(result["decision"])
+        # The desk already applied this rule; no other path to a saved result may skip it.
+        refused = unsupported_purchase(result, self.cfg)
+        if refused:
             result["decision"] = {**result["decision"], "action": "WATCH", "quantity": "0"}
-            if not any(kind == "adversarial_veto" for kind, _ in desk.budget.events):
-                desk.budget.events.append(
-                    ("adversarial_veto", {"symbol": self.context["symbol"], "critique": result["critique"]})
-                )
+            if not any(kind == "research_veto" for kind, _ in desk.budget.events):
+                desk.budget.events.append(("research_veto", {"reason": "; ".join(refused)}))
         ids = {source["id"] for source in result["evidence"]["sources"]}
         for key in ("research", "valuation", "catalysts", "critique", "decision"):
             cited = result[key]["evidence_ids"]

@@ -316,7 +316,7 @@ class Service:
     def evaluate(self, decision, snapshot=None):
         decision = Decision.model_validate(decision)
         quote = self.data.quote(decision.symbol)
-        decision = priced(decision, quote, self.cfg.price_tolerance)
+        decision = priced(decision, quote, self.cfg.price_tolerance, self.cfg.max_quote_participation)
         asset, clock = self.broker.asset(decision.symbol), self.broker.clock()
         at = now()
         from zoneinfo import ZoneInfo
@@ -357,6 +357,7 @@ class Service:
             {
                 "at": checked_at,
                 "order_price": str(decision.limit_price),
+                "order_quantity": str(decision.quantity),
                 "snapshot": snapshot,
                 "asset": asset,
                 "clock": clock,
@@ -416,7 +417,11 @@ class Service:
             self.require_experiment()
             prior = self.store.get(cid, "intent")
             if prior:
-                approved = {**prior["decision"], "limit_price": prior.get("approved_limit_price")}
+                approved = {
+                    **prior["decision"],
+                    "limit_price": prior.get("approved_limit_price"),
+                    "quantity": prior.get("approved_quantity", prior["decision"]["quantity"]),
+                }
                 if decision.model_dump(mode="json") not in (prior["decision"], approved):
                     raise RuntimeError("Intent key reused with different decision")
                 if (prior.get("evidence") or {}).get("accepted_research_reference") != (evidence or {}).get(
@@ -456,9 +461,7 @@ class Service:
                     valuation, critique = research.get("valuation", {}), research.get("critique")
                     sources = {s["id"]: s for s in research.get("evidence", {}).get("sources", [])}
                     research_reasons.extend(
-                        purchase_objections(
-                            valuation, critique, decision.limit_price, self.cfg.buy_margin_of_safety, sources
-                        )
+                        purchase_objections(valuation, critique, decision.limit_price, self.cfg, sources)
                     )
                     try:
                         validate_claim_coverage(valuation, sources, now())
@@ -492,12 +495,18 @@ class Service:
                 if change:
                     research_reasons.append(change + " since research")
             reasons.extend(research_reasons)
-            approved_limit = decision.limit_price
-            decision = decision.model_copy(update={"limit_price": dec(risk_context["order_price"])})
+            approved_limit, approved_quantity = decision.limit_price, decision.quantity
+            decision = decision.model_copy(
+                update={
+                    "limit_price": dec(risk_context["order_price"]),
+                    "quantity": dec(risk_context["order_quantity"]),
+                }
+            )
             result = {
                 "client_order_id": cid,
                 "decision": decision.model_dump(mode="json"),
                 "approved_limit_price": str(approved_limit),
+                "approved_quantity": str(approved_quantity),
                 "at": now().isoformat(),
                 "evidence": evidence,
                 "quote": quote.model_dump(mode="json"),

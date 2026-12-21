@@ -299,12 +299,27 @@ def test_execution_quality_blocks_unsafe_entries(env, decision, monkeypatch, cas
     elif case == "zero_size":
         quote = quote.model_copy(update={"ask_size": dec(0)})
     elif case == "thin_ask":
-        quote = quote.model_copy(update={"ask_size": dec(99)})
+        quote = quote.model_copy(update={"ask_size": dec(9)})  # Not even one share may be taken.
     else:
         service.cfg.max_order_equity = dec("0.005")
     monkeypatch.setattr(data, "quote", lambda _: quote)
     assert service.execute(decision, "quality")["status"] == "rejected"
     assert broker.submits == 0
+
+
+def test_purchase_is_cut_to_the_displayed_shares_and_replays_as_the_same_order(env, decision, monkeypatch):
+    service, broker, data = env
+    quote = data.quote("ACME").model_copy(update={"ask_size": dec(40)})
+    monkeypatch.setattr(data, "quote", lambda _: quote)
+    result = service.execute(decision, "thin")
+    assert (result["status"], result["decision"]["quantity"], result["approved_quantity"]) == (
+        "submitted",
+        "4",
+        "10",
+    )
+    assert next(iter(broker.orders.values()))["qty"] == "4"
+    assert service.execute(decision, "thin")["client_order_id"] == result["client_order_id"]
+    assert broker.submits == 1
 
 
 def test_sell_uses_bid_depth_and_preserves_position_on_rejection(env, decision, monkeypatch):
@@ -488,11 +503,26 @@ def test_cached_buy_requires_normalization_review(env, decision, fault):
     service.store.put("normalization", saved, "research_result")
     result = service.execute(decision, "normalization")
     assert result["status"] == "rejected"
-    assert "Valuation normalization review is missing or unresolved" in result["reasons"]
+    expected = "Research was saved as unresolved under the earlier rules" if fault == "gap" else NO_REVIEW
+    assert expected in result["reasons"]
     assert broker.submits == 0
 
 
-@pytest.mark.parametrize("fault", ["missing", "gap", "unknown", "string_false", "uncited", "empty"])
+NO_REVIEW = "Valuation has no cash-flow review"
+NO_CRITIQUE = "Adversarial review is missing or lacks retained evidence"
+EARLIER = "Research was saved as unresolved under the earlier rules"
+CRITIC_FAULTS = {
+    "missing": NO_CRITIQUE,
+    "gap": EARLIER,
+    "unknown": EARLIER,
+    "string_false": EARLIER,
+    "uncited": NO_CRITIQUE,
+    "empty": NO_CRITIQUE,
+    "broken": "The critic found the thesis already broken",
+}
+
+
+@pytest.mark.parametrize("fault", list(CRITIC_FAULTS))
 @pytest.mark.parametrize("entry", ["service", "graph"])
 def test_cached_buy_rechecks_adversarial_review(env, decision, fault, entry):
     service, broker, _ = env
@@ -509,6 +539,8 @@ def test_cached_buy_rechecks_adversarial_review(env, decision, fault, entry):
         saved["critique"]["unresolved_material_gaps"] = "false"
     elif fault == "uncited":
         saved["critique"]["evidence_ids"] = ["absent-source"]
+    elif fault == "broken":
+        saved["critique"] = {"evidence_ids": saved["critique"]["evidence_ids"], "thesis_broken": True}
     else:
         saved["critique"]["evidence_ids"] = []
     service.store.put("critic-cache", saved, "research_result")
@@ -521,5 +553,5 @@ def test_cached_buy_rechecks_adversarial_review(env, decision, fault, entry):
     else:
         result = graph.invoke({"symbol": "ACME", "run_key": "critic-cache"})["execution"]
     assert result["status"] == "rejected"
-    assert "Adversarial review is missing, unresolved or lacks retained evidence" in result["reasons"]
+    assert CRITIC_FAULTS[fault] in result["reasons"]
     assert broker.submits == 0
