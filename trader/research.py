@@ -318,6 +318,8 @@ def build_graph(service, team, *, research_client=None):
     def execution(s):
         if s["symbol"] in service.cfg.research_only_universe:
             result = {"status": "research_only", "reason": "Symbol is excluded from execution universe"}
+        elif s.get("research_only") and s["decision"]["action"] in {"WATCH", "HOLD"}:
+            result = {"status": "no_order", "reason": "Research produced no trade plan"}
         else:
             result = (
                 {"status": "deferred", "reason": "Research outside regular trading hours"}

@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .models import dec, dt, dumps, now
+from .purchase import stress_summary
+from .spending import spending_status
 
 NEW_YORK = ZoneInfo("America/New_York")
 EXPIRY_WARNING = timedelta(days=3)
@@ -240,6 +242,53 @@ def _day_finished(store, day, current):
     )
 
 
+def _activity(service, since, current):
+    """Count unique candidates, not repeated polls. Never forward raw exceptions."""
+    store = service.store
+    lines = []
+    errors = mismatches = 0
+    affected, limited = set(), set()
+    ratio = service.cfg.research_screen_ratio
+    for event in store.events(("research_screen", "opportunity_ranking", "error"), since=since):
+        if not since < dt(event["at"]) <= current:
+            continue
+        body = event["body"]
+        if event["kind"] == "research_screen":
+            results = body["results"]
+            available = [v for v in results.values() if v.get("available")]
+            screen = f"Latest screen: {len(results)} stocks, {len(results) - len(available)} unavailable"
+            if ratio is not None:
+                passed = sum(dec(v["value_to_price"]) >= ratio for v in available)
+                screen += f", {passed} at or above {ratio}x value/price"
+            lines = [screen + "."]
+        elif event["kind"] == "error":
+            errors += 1
+            if "Research manifest differs" in str(body.get("error")):
+                mismatches += 1
+                symbol = body.get("run_key", "").split(":")[-1]
+                if symbol in service.cfg.research_universe:
+                    affected.add(symbol)
+        else:
+            for item in body["outcomes"]:
+                if str(item.get("status", "")).startswith(
+                    ("research funding unavailable: daily allowance", "daily model budget")
+                ):
+                    limited.add(item["symbol"])
+    if limited:
+        cfg = service.cfg
+        remaining = spending_status(store, cfg.research_daily_cost_usd, current)["ordinary_remaining_usd"]
+        lines.append(f"Daily budget delayed {len(limited)} distinct stocks during this period.")
+        lines.append(
+            f"Today: ${remaining:.2f} left of ${cfg.research_daily_cost_usd:.2f}. A new run needs ${cfg.research_max_cost_usd:.2f} available."
+        )
+    if errors:
+        lines.append(f"Operational errors: {errors}.")
+        if mismatches:
+            names = ", ".join(sorted(affected)[:8])
+            lines.append(f"Research manifest mismatches: {mismatches}" + (f" ({names})" if names else ""))
+    return lines
+
+
 def summary_text(service, budget, current):
     from .paper_dispatch import funding_gate
 
@@ -281,8 +330,9 @@ def summary_text(service, budget, current):
     ]
     lines += ["", *(["Trades:", *fills] if fills else ["No trades."])]
 
+    lines += _activity(service, since, current)
     research = []
-    for event in store.events("research_decision"):
+    for event in store.events("research_decision", since=since):
         if since < dt(event["at"]) <= current:
             research.append(_decision_text(store, event["body"], costs))
     for job in store.items("job"):
@@ -324,6 +374,20 @@ def _decision_text(store, body, costs):
     # First sentence only. A capital before the full stop is usually an initial, as in "U.S. sales".
     why = re.split(r"(?<=[^A-Z\s][.!?])\s+(?=[A-Z])", decision["why_now"].strip(), maxsplit=1)[0]
     lines = [f"{symbol}: {decision['action']}{cost}", textwrap.shorten(why, 240, placeholder="...")]
+    test = body.get("price_test") or {}
+    if test.get("limit") is not None and test.get("price") is not None:
+        lines.append(f"Reference ${test['price']} | Base ${test['base_value']} | Buy limit ${test['limit']}")
+        if test.get("stops"):
+            lines.append("Purchase blocked by research checks.")
+        stress = stress_summary(test, body.get("valuation"))
+        if stress:
+            driver = stress["largest"]
+            lines.append(
+                f"Risks −${stress['total']}, largest −${driver['usd_per_share']} "
+                + textwrap.shorten(driver["issue"], 65)
+            )
+            if stress["below_bear"]:
+                lines.append("Below bear value before safety margin. Check risk overlap.")
     thesis = store.get(symbol, "thesis") or {}
     execution = thesis.get("execution") if thesis.get("run_key") == key else None
     if execution and decision["action"] not in {"HOLD", "WATCH"}:

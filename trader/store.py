@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import threading
 from contextlib import closing, contextmanager
+from datetime import UTC
 from pathlib import Path
 
 from .models import TERMINAL, dec, dt, dumps, now
@@ -266,12 +267,16 @@ class Store:
             temporary.unlink(missing_ok=True)
         return destination
 
-    def events(self, kind=None):
+    def events(self, kind=None, *, since=None):
         sql, args = "SELECT at,kind,body FROM journal WHERE scope=?", [self.scope]
         if kind:
             kinds = (kind,) if isinstance(kind, str) else tuple(kind)
             sql += " AND kind IN (" + ",".join("?" for _ in kinds) + ")"
             args.extend(kinds)
+        if since is not None:
+            # Journal stamps are UTC. Callers check the precise interval after parsing.
+            sql += " AND at >= ?"
+            args.append(since.astimezone(UTC).date().isoformat())
         return [
             {"at": at, "kind": k, "body": json.loads(b)}
             for at, k, b in self.db.execute(sql + " ORDER BY sequence", args)

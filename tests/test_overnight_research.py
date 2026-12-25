@@ -297,3 +297,40 @@ def test_tradable_symbols_are_researched_before_comparison_only_symbols(overnigh
 def test_unset_schedule_leaves_saved_configuration_identity_unchanged():
     assert "overnight_research_hour" not in Settings().model_dump(mode="json")
     assert fingerprint(Settings(overnight_research_hour=22)) != fingerprint(Settings())
+
+
+def test_no_trade_does_not_reopen_an_old_workflow(overnight, decision, monkeypatch):
+    service, broker, _, model, runner, at = overnight
+    model.decision = decision.model_copy(
+        update={
+            "action": "WATCH",
+            "quantity": dec(0),
+            "limit_price": dec(0),
+            "holding_period_days": 0,
+            "next_review": datetime(2026, 11, 20, 10, tzinfo=NEW_YORK),
+        }
+    )
+    done(service, "2026-10-21:postclose")
+    at("2026-10-21T22:01")
+    runner.tick()
+    thesis = service.store.get("ACME", "thesis")
+    assert thesis["execution"]["status"] == "no_order"
+    thesis["execution"] = {"status": "deferred"}
+    service.store.put("ACME", thesis, "thesis")
+    monkeypatch.setattr(runner.graph, "invoke", lambda *_: pytest.fail("reopened a completed WATCH"))
+    at("2026-10-22T10:00", True)
+    assert runner.tick()["outcomes"] == [{"symbol": "ACME", "status": "no order planned"}]
+    assert broker.submits == 0 and model.calls == 1
+    assert service.store.get("ACME", "thesis") == thesis
+
+
+def test_open_does_not_spend_on_failed_first_coverage_screen(overnight):
+    service, broker, _, model, runner, at = overnight
+    service.cfg.research_screen_ratio = dec("1")
+    service.store.put("2026-10-22:preopen", {"ACME": {"available": True, "value_to_price": "0.75"}}, "screen")
+    at("2026-10-22T10:00", True)
+    assert "not researched" in runner.tick()["outcomes"][0]["status"]
+    assert model.calls == 0 and broker.submits == 0
+    at("2026-10-23T10:00", True)
+    runner.tick()
+    assert model.calls == 1

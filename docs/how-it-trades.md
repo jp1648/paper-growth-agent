@@ -19,7 +19,15 @@ with depreciation and caps growth at 5%. The screen uses the higher case, so a s
 only when it looks expensive either way. Missing or old facts mean no estimate and no research.
 
 Paid research starts from the same valuation and tests it against the filing. The screen never
-justifies a purchase.
+justifies a purchase. During the session, first-time candidates outside the portfolio reuse
+that session’s saved preopen screen when available. This prevents the opening tick from spending
+on stocks the free screen already excluded. Holdings, existing theses, study dispatch and cached
+execution keep their separate checks. A new paid run requires the full per-run cap available
+under both the allocation and the New York daily limit, even if recent runs cost less.
+
+Overnight WATCH and HOLD decisions finish without an order. Older deferred observations need
+no execution replay after a software change. New triggers still apply. Actionable plans retain
+their original identifiers, workflow verification and live execution checks.
 
 ## When paid research runs
 
@@ -42,6 +50,19 @@ Doubt lowers the price. It does not block the purchase. Each risk the valuation 
 critic names takes its stated amount off one share. A risk with no figure, and an ownership
 claim nobody settled, each take `unquantified_risk_allowance` of base value (5% by default).
 Enough doubt pushes the limit below the price, and that is a clear "do not buy".
+
+The analyst and critic must price a joint downside path. Each additional deduction should
+explain the remaining value before and after it. If the analyst allowed $2 and the critic
+estimates $5 for that same cost, the critic adds $3. For mutually exclusive scenarios use
+the larger loss once. An identical issue, claim, amount, basis and evidence set is charged
+once. Similar descriptions or a common claim alone cannot establish duplication.
+
+The critic and offline diagnosis compare a cited sensitivity’s base and bear losses when
+the saved scenario inputs match and the base difference equals the stated cost. A lower
+growth path can change the present value of recurring expenses. A combined value below
+the bear case before the safety margin triggers a review note. These comparisons do not
+automatically change limits. Economic overlap between differently described risks still
+requires judgment.
 
 Only these rule a purchase out at any price:
 

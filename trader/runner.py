@@ -423,6 +423,15 @@ class Runner:
         held = {p["symbol"] for p in snap["positions"]}
         stopped = self.stopped_today()
         screen = self.screen(slot, symbols - held) if phase == "preopen" else {}
+        if phase == "intraday" and not study_id and self.cfg.research_screen_ratio is not None:
+            # First coverage should not bypass last night's free screen at the opening bell.
+            # Never filter a held position, a triggered review or an existing plan this way.
+            saved = self.store.get(slot.split(":")[0] + ":preopen", "screen") or {}
+            screen = {
+                symbol: saved[symbol]
+                for symbol in (symbols - held) & saved.keys()
+                if not self.store.get(symbol, "thesis")
+            }
 
         def priority(symbol):
             attempted = self.store.get(symbol, "research_attempt") or {}
@@ -456,6 +465,15 @@ class Runner:
                 else:
                     due, reason = self.due(symbol, phase)
                 pending = deferred and not due
+                if (
+                    pending
+                    and thesis["decision"]["action"] in {"WATCH", "HOLD"}
+                    and (job or {}).get("status") != "running"
+                ):
+                    # Older releases deferred even non-trades. A completed observation has
+                    # nothing to execute. Never reopen its frozen workflow after an upgrade.
+                    outcomes.append({"symbol": symbol, "status": "no order planned"})
+                    continue
                 if pending and self.planned_trade(thesis):
                     # Executing uses up the plan, even when refused. Wait out wide opening
                     # spreads or a price beyond the limit while the research is still fresh.

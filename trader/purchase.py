@@ -62,12 +62,26 @@ def deductions(valuation, critique, allowance):
     """Every amount taken off base value: stated by an analyst, or the standard allowance."""
     standard = (dec(valuation["base_value"]) * allowance).quantize(CENT, rounding=ROUND_UP)
     rows = []
+    seen = set()
     for origin, items in (
         ("valuation", valuation.get("open_items")),
         ("critic", (critique or {}).get("value_reductions")),
     ):
         for item in items or []:
             stated = stress_amount(item)
+            # An identical estimate copied into either report is one charge. Similar labels,
+            # common citations or matching claims alone do not establish economic overlap.
+            identity = (
+                item["issue"].strip(),
+                item.get("claim"),
+                stated,
+                (item.get("basis") or "").strip(),
+                tuple(sorted(item.get("evidence_ids") or [])),
+            )
+            if identity[3] and identity[4]:
+                if identity in seen:
+                    continue
+                seen.add(identity)
             rows.append(
                 {
                     "issue": item["issue"],
@@ -90,6 +104,64 @@ def deductions(valuation, critique, allowance):
         if gap["claim"] not in covered
     )
     return rows
+
+
+def bear_comparisons(valuation, calculations):
+    """Find cited, like-for-like cash sensitivities. Diagnostics only, never an automatic rebate."""
+    chosen = calculations.get((valuation or {}).get("calculation_id"))
+    if not chosen:
+        return []
+    inputs = chosen.get("inputs") or {}
+    axes = (
+        "years",
+        "discount_rate",
+        "growth_rates",
+        "terminal_multiples",
+        "financial_period_end",
+        "financial_source_id",
+    )
+    if any(inputs.get(k) is None for k in axes):
+        return []
+    comparisons = []
+    for index, item in enumerate(valuation.get("open_items") or [], 1):
+        amount = stress_amount(item)
+        if not amount:
+            continue
+        for key, variant in calculations.items():
+            if key not in item.get("basis", ""):
+                continue
+            other = variant.get("inputs") or {}
+            if any(inputs[k] != other.get(k) for k in axes):
+                continue
+            if dec(chosen["base_value"]) - dec(variant["base_value"]) != amount:
+                continue
+            bear_loss = dec(chosen["bear_value"]) - dec(variant["bear_value"])
+            if bear_loss != amount:
+                comparisons.append(
+                    {
+                        "open_item": index,
+                        "calculation_id": key,
+                        "base_loss": str(amount),
+                        "bear_loss": str(bear_loss),
+                    }
+                )
+    return comparisons
+
+
+def stress_summary(test, valuation):
+    """Describe a saved test without repricing it or changing its decision."""
+    rows = test.get("deductions") or []
+    if not rows or not test.get("base_value"):
+        return {}
+    total = sum((dec(row["usd_per_share"]) for row in rows), ZERO)
+    remaining = dec(test["base_value"]) - total
+    bear = (valuation or {}).get("bear_value")
+    return {
+        "total": str(total),
+        "remaining": str(remaining),
+        "below_bear": bear is not None and remaining < dec(bear),
+        "largest": max(rows, key=lambda row: dec(row["usd_per_share"])),
+    }
 
 
 def price_test(valuation, critique, price, cfg, sources):

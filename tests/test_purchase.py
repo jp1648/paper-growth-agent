@@ -297,3 +297,50 @@ def test_reports_saved_with_the_earlier_names_still_load():
         }
     )
     assert critique.thesis_broken is False and critique.value_reductions == []
+
+
+def test_identical_stress_copied_by_critic_only_charged_once():
+    original = item("10") | {"evidence_ids": ["s", "t"]}
+    copy = original | {"stress_usd_per_share": "10.00", "evidence_ids": ["t", "s"]}
+    additional = item("3") | {"basis": "Increment from ten to thirteen per share"}
+    critique = CRITIQUE | {"value_reductions": [copy, additional]}
+    test = price_test(valuation([original]), critique, "160", CFG, {"s", "t"})
+    assert test["limit"] == "158.95"
+    assert not test["passes"]
+    assert [r["usd_per_share"] for r in test["deductions"]] == ["10", "3"]
+
+
+def test_combined_downside_warning_before_margin_is_descriptive_only():
+    from trader.purchase import stress_summary
+
+    saved = valuation([item("110")])
+    test = price_test(saved, CRITIQUE, "70", CFG, {"s"})
+    assert not stress_summary(test, saved)["below_bear"]
+    saved["open_items"].append(item("2") | {"issue": "Incremental tax"})
+    test = price_test(saved, CRITIQUE, "70", CFG, {"s"})
+    summary = stress_summary(test, saved)
+    assert summary["below_bear"] and summary["remaining"] == "88"
+    assert test["passes"] and test["limit"] == "74.80"
+
+
+def test_cited_cost_changes_under_bear_assumptions():
+    from trader.purchase import bear_comparisons
+
+    inputs = {
+        "years": 10,
+        "discount_rate": "0.09",
+        "growth_rates": ["0", "0.05", "0.10"],
+        "terminal_multiples": ["10", "14", "18"],
+        "financial_period_end": "2026-01-01",
+        "financial_source_id": "s",
+    }
+    saved = valuation([item("10") | {"basis": "Extra tax per calculation-2."}])
+    calculations = {
+        "calculation-1": {"inputs": inputs, "base_value": "200", "bear_value": "90"},
+        "calculation-2": {"inputs": dict(inputs), "base_value": "190", "bear_value": "86"},
+    }
+    assert bear_comparisons(saved, calculations) == [
+        {"open_item": 1, "calculation_id": "calculation-2", "base_loss": "10", "bear_loss": "4"}
+    ]
+    calculations["calculation-2"]["inputs"]["years"] = 5
+    assert bear_comparisons(saved, calculations) == []

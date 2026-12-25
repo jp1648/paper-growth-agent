@@ -127,13 +127,22 @@ To recover, stop the container and any other account process. Preserve the damag
 
 The container has CPU, memory and process limits. The CLI prevents a second listener for the same account/control directory on the same OS. Health remains an operational reconciliation check, not a certificate that OpenAI, research quality, or all data feeds are ready. Unknown-cost API failures retain their reserved daily allowance; a budget reservation is not a confirmed provider charge.
 
-## Telegram fill alerts
+## Telegram summaries and fill alerts
+
+Daily summaries cover the interval since the last successful summary, up to seven days.
+They show the latest free screen, distinct symbols delayed by the daily budget, remaining
+daily allowance and the amount required to start another run. The total approved allocation
+is tracked separately. Costs are ledger estimates. Error counts include repeated failures.
+Manifest mismatches identify affected configured symbols without forwarding raw exceptions.
+A decision with a saved price test shows its reference price, base value, buy limit, largest
+deduction and any warning that combined stresses fell below bear value before the margin.
+Reference prices can be historical. A limit is not an order or evidence of a fill.
 
 Set `TELEGRAM_BOT_TOKEN` and numeric `TELEGRAM_CHAT_ID` in the executor's private
 runtime environment. Create the bot with Telegram's BotFather and start its
 private chat before linking it. Never put either value in tracked configuration.
 The optional notifier activates on the first maintenance cycle with both values
-present and sends only broker `FILL` activities timestamped after activation.
+present and sends fill alerts only for broker `FILL` activities timestamped after activation.
 Each partial fill has its own activity ID and alert; an alert does not imply the
 whole order completed. Alerts identify paper trading explicitly.
 

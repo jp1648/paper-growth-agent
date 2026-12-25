@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from .models import ZERO, dec, dt, dumps
-from .purchase import earlier_flags, price_test, without_earlier_flags
+from .purchase import bear_comparisons, earlier_flags, price_test, stress_summary, without_earlier_flags
 from .valuation_baseline import price_check
 
 
@@ -162,11 +162,18 @@ def diagnose(run, cfg):
         rows = test["deductions"]
         taken = sum((dec(row["usd_per_share"]) for row in rows), ZERO)
         assumed = sum(not row["stated"] for row in rows)
+        stress = stress_summary(test, valuation)
+        warning = (
+            f". Before margin, ${stress['remaining']} is below bear value ${valuation['bear_value']}. Check for overlapping scenarios."
+            if stress.get("below_bear")
+            else ""
+        )
         step(
             "most we may pay",
             True,
             f"${test['limit']}: base ${test['base_value']}, less ${taken} for {len(rows)} risks "
-            f"({assumed} at the standard allowance), less the {float(cfg.buy_margin_of_safety):.0%} margin",
+            f"({assumed} at the standard allowance), less the {float(cfg.buy_margin_of_safety):.0%} margin{warning}",
+            bear_comparisons=bear_comparisons(valuation, calculations),
             deductions=[f"${row['usd_per_share']} {row['from']}: {row['issue'][:90]}" for row in rows],
         )
     step("stops", not test["stops"], "; ".join(test["stops"]) or "Nothing rules a purchase out")
@@ -258,6 +265,7 @@ def render(report):
             "price_comparison",
             "gaps",
             "deductions",
+            "bear_comparisons",
             "vetoes",
             "reasons",
             "critic_objections",

@@ -322,3 +322,52 @@ def test_status_alert_failure_does_not_interrupt_maintenance(chat, monkeypatch):
     assert chat.service.store.events("telegram_notification_failed")[-1]["body"] == {
         "error_type": "RuntimeError"
     }
+
+
+def test_summary_shows_screen_risks_and_repeated_failures_without_error_text(chat):
+    store = chat.service.store
+    chat.service.cfg.research_screen_ratio = dec("1")
+    store.log(
+        "research_screen",
+        {"results": {"ACME": {"available": True, "value_to_price": "1.5"}, "OTHER": {"available": False}}},
+    )
+    for _ in range(2):
+        store.log("error", {"run_key": "slot:ACME", "error": "Research manifest differs private details"})
+        store.log(
+            "opportunity_ranking",
+            {
+                "outcomes": [
+                    {
+                        "symbol": "ACME",
+                        "status": "research funding unavailable: daily allowance cannot fund full capped run",
+                    }
+                ]
+            },
+        )
+    store.log(
+        "research_decision",
+        {
+            "run_key": "slot:ACME",
+            "symbol": "ACME",
+            "decision": {"action": "WATCH", "why_now": "Wait."},
+            "valuation": {"bear_value": "60"},
+            "price_test": {
+                "price": "80",
+                "base_value": "100",
+                "limit": "42.50",
+                "deductions": [{"issue": "Growth", "usd_per_share": "50"}],
+            },
+        },
+    )
+    close_day(chat)
+    [text] = chat.notify()
+    assert "2 stocks, 1 unavailable, 1 at or above" in text
+    assert "Daily budget delayed 1 distinct" in text
+    assert "Today: $10.00 left of $10.00. A new run needs $5.00 available." in text
+    assert "manifest mismatches: 2 (ACME)" in text and "private details" not in text
+    assert "Reference $80 | Base $100 | Buy limit $42.50" in text
+    assert "Below bear value" in text and "largest −$50 Growth" in text
+    chat.at(CLOSE + timedelta(days=1))
+    close_day(chat)
+    [following] = chat.notify()
+    assert "manifest mismatches" not in following and "Latest screen" not in following
