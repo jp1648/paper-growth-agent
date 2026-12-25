@@ -1,4 +1,4 @@
-"""Optional Telegram alerts for fills, stopped research, budget and each day; never submit orders."""
+"""Optional Telegram alerts for fills, completed and stopped research, budget and each day; never submit orders."""
 
 import fcntl
 import hashlib
@@ -137,6 +137,109 @@ def notify_fills(store):
                 _deliver(store, token, chat, identifier, stopped_text(job), previous, job_key=job["key"])
 
 
+def research_text(body, stamp):
+    """A decision-time snapshot. Execution and fills are reported separately."""
+    decision = body["decision"]
+    local = dt(stamp).astimezone(NEW_YORK)
+    lines = [
+        f"PAPER RESEARCH · {body['symbol']} · {decision['action']}",
+        f"{local:%b %d, %Y %H:%M %Z} · Research only. No fill implied.",
+    ]
+    test = body.get("price_test") or {}
+    valuation = body.get("valuation") or {}
+    reference = (
+        test.get("price")
+        or (body.get("research_reference") or {}).get("price")
+        or (body.get("quote") or {}).get("ask")
+    )
+    if reference is not None:
+        lines.append(f"Reference ${dec(reference):,.2f} at review")
+    cases = [valuation.get(name + "_value") for name in ("bear", "base", "bull")]
+    if all(x is not None for x in cases):
+        lines.append("Bear / base / bull  " + " / ".join(f"${dec(x):,.2f}" for x in cases))
+    if scenarios := test.get("scenarios"):
+        weights = scenarios["weights"]
+        mix = " / ".join(f"{dec(weights[k]):.0%}" for k in ("downside", "base", "upside"))
+        lines.append(f"Weighted value ${dec(scenarios['expected_value']):,.2f} ({mix})")
+        lines.append(f"Downside after stress ${dec(scenarios['values']['downside']):,.2f}")
+    if test.get("limit") is not None:
+        lines.append(
+            f"Paper buy limit ${dec(test['limit']):,.2f} after {dec(test['margin_of_safety']):.0%} margin"
+        )
+    else:
+        lines.append("No supported buy limit.")
+    if test.get("stops"):
+        lines.append("Purchase blocked by research checks.")
+
+    def section(label, value, width=300):
+        if value:
+            lines.extend(["", label, textwrap.shorten(" ".join(str(value).split()), width, placeholder="…")])
+
+    section("Business case", decision.get("business_attraction"))
+    section("Why this decision", decision.get("why_now"), 400)
+    section("Catalysts", " • ".join(decision.get("catalysts") or []))
+    critique = body.get("critique") or {}
+    section("Counterargument", " • ".join(critique.get("objections") or []) or critique.get("conclusion"))
+    if rows := test.get("deductions"):
+        risk = max(rows, key=lambda r: dec(r["usd_per_share"]))
+        section("Largest downside assumption", f"${risk['usd_per_share']} per share · {risk['issue']}", 180)
+    section("What would support buying", decision.get("add_if"), 230)
+    section("What would break the thesis", decision.get("exit_if"), 230)
+    if decision.get("next_review"):
+        lines.append(f"\nNext review {dt(decision['next_review']).astimezone(NEW_YORK):%b %d, %Y}")
+    # Only link retained, cited SEC filings. Never generate a URL from analyst prose.
+    cited = set(decision.get("evidence_ids") or []) | set(valuation.get("evidence_ids") or [])
+    filings = {}
+    for source in (body.get("evidence") or {}).get("sources", []):
+        url = source.get("url") or ""
+        if (
+            source.get("id") in cited
+            and source.get("source") == "SEC EDGAR filing passage"
+            and re.fullmatch(
+                r"https://www\.sec\.gov/Archives/edgar/data/[0-9]{1,10}/[0-9]{18}/[A-Za-z0-9_.-]{1,125}\.html?",
+                url,
+            )
+        ):
+            filings.setdefault(url, source.get("form", "SEC"))
+    for url, form in list(filings.items())[:2]:
+        lines.append(f"\n{form} · {url}")
+    return "\n".join(lines)[:MESSAGE_LIMIT]
+
+
+def notify_research(store):
+    """Deliver one committed review per maintenance cycle, with durable restart recovery."""
+    with _telegram(store) as telegram:
+        if not telegram or not store.get("telegram_enabled"):
+            return
+        key = "telegram_research_cursor"
+        cursor = store.get(key)
+        if cursor is None:
+            # Start at activation. Do not dump the entire research history into chat.
+            last = store.db.execute(
+                "SELECT coalesce(max(sequence),0) FROM journal WHERE scope=? AND kind='research_decision'",
+                (store.scope,),
+            ).fetchone()[0]
+            store.put(key, {"sequence": last})
+            return
+        event = store.db.execute(
+            "SELECT sequence,at,body FROM journal WHERE scope=? AND kind='research_decision' AND sequence>? ORDER BY sequence LIMIT 1",
+            (store.scope, cursor["sequence"]),
+        ).fetchone()
+        if not event:
+            return
+        sequence, stamp, encoded = event
+        body = json.loads(encoded)
+        identifier = "research-decision:" + body["run_key"]
+        previous = store.get(identifier, "telegram_notification")
+        if _may_send(previous):
+            _deliver(
+                store, *telegram, identifier, research_text(body, stamp), previous, run_key=body["run_key"]
+            )
+            previous = store.get(identifier, "telegram_notification")
+        if previous and previous["status"] != "retryable":
+            store.put(key, {"sequence": sequence})
+
+
 def stopped_text(job):
     lines = [
         f"RESEARCH STOPPED\n{job['closed_symbol']}: {job['reason']}",
@@ -261,6 +364,21 @@ def _activity(service, since, current):
                 passed = sum(dec(v["value_to_price"]) >= ratio for v in available)
                 screen += f", {passed} at or above {ratio}x value/price"
             lines = [screen + "."]
+            if ratio is not None and passed:
+                ranked = sorted(
+                    (
+                        symbol
+                        for symbol, row in results.items()
+                        if row.get("available") and dec(row["value_to_price"]) >= ratio
+                    ),
+                    key=lambda symbol: dec(results[symbol]["value_to_price"]),
+                    reverse=True,
+                )
+                lines.append(
+                    "Screen matches by value/price: "
+                    + ", ".join(ranked[:10])
+                    + (f" (+{passed - 10} more)" if passed > 10 else "")
+                )
         elif event["kind"] == "error":
             errors += 1
             if "Research manifest differs" in str(body.get("error")):

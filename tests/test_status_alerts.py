@@ -362,6 +362,7 @@ def test_summary_shows_screen_risks_and_repeated_failures_without_error_text(cha
     close_day(chat)
     [text] = chat.notify()
     assert "2 stocks, 1 unavailable, 1 at or above" in text
+    assert "Screen matches by value/price: ACME" in text
     assert "Daily budget delayed 1 distinct" in text
     assert "Today: $10.00 left of $10.00. A new run needs $5.00 available." in text
     assert "manifest mismatches: 2 (ACME)" in text and "private details" not in text
@@ -371,3 +372,90 @@ def test_summary_shows_screen_risks_and_repeated_failures_without_error_text(cha
     close_day(chat)
     [following] = chat.notify()
     assert "manifest mismatches" not in following and "Latest screen" not in following
+
+
+def test_research_alerts_follow_committed_decisions_once(chat):
+    from trader.notifications import notify_research
+
+    store = chat.service.store
+    decide(chat, "OLD")
+    notify_research(store)
+    assert not chat.sent
+    for action in ("WATCH", "HOLD", "BUY", "SELL"):
+        decide(chat, action=action, key=action)
+        notify_research(store)
+        notify_research(store)
+        assert "ACME · " + action in chat.sent[-1]
+        assert "Orders are steady" in chat.sent[-1]
+        assert "No fill implied" in chat.sent[-1]
+    assert len(chat.sent) == 4
+
+
+def test_research_alert_waits_for_retry_and_skips_uncertain_sends(chat):
+    from trader.notifications import notify_research
+
+    store = chat.service.store
+    notify_research(store)
+    for symbol in ("FIRST", "SECOND", "THIRD"):
+        decide(chat, symbol)
+    chat.status = 429
+    notify_research(store)
+    chat.status = 200
+    notify_research(store)
+    assert not chat.sent
+    chat.at(chat.now + timedelta(seconds=61))
+    notify_research(store)
+    store.put("research-decision:day:SECOND", {"status": "unknown"}, "telegram_notification")
+    notify_research(store)
+    notify_research(store)
+    assert len(chat.sent) == 2
+    assert "FIRST" in chat.sent[0] and "THIRD" in chat.sent[1]
+
+
+def test_research_alert_includes_stressed_valuation_and_cited_filings():
+    from trader.notifications import research_text
+
+    url = "https://www.sec.gov/Archives/edgar/data/123/000000000000000001/report.htm"
+    body = {
+        "symbol": "ACME",
+        "decision": {
+            "action": "WATCH",
+            "evidence_ids": ["a", "b"],
+            "catalysts": ["Expansion"],
+            "add_if": "Margins hold",
+            "exit_if": "Debt grows",
+        },
+        "valuation": {"bear_value": 80, "base_value": 100, "bull_value": 120},
+        "price_test": {
+            "price": 95,
+            "limit": 78,
+            "margin_of_safety": ".2",
+            "scenarios": {
+                "weights": {"downside": ".25", "base": ".5", "upside": ".25"},
+                "expected_value": "97.5",
+                "values": {"downside": 70},
+            },
+        },
+        "critique": {"objections": ["Pricing risk"]},
+        "evidence": {
+            "sources": [
+                {"source": "SEC EDGAR filing passage", "id": k, "url": u}
+                for k, u in (("a", url), ("b", "https://example.org"), ("c", url + "l"))
+            ]
+        },
+    }
+    text = research_text(body, CLOSE.isoformat())
+    for value in (
+        "$95.00",
+        "$97.50",
+        "$70.00",
+        "25% / 50% / 25%",
+        "$78.00",
+        "Expansion",
+        "Margins hold",
+        "Debt grows",
+        "Pricing risk",
+        url,
+    ):
+        assert value in text
+    assert text.count("https://") == 1

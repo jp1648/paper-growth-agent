@@ -570,18 +570,18 @@ def test_role_models_route_and_charge_actual_roles(env, decision, monkeypatch):
     result = build_graph(service, research).invoke({"symbol": "ACME", "run_key": "routed"})
     assert result["execution"]["status"] == "submitted"
     expected = {
-        "Decision": "gpt-6-astra",
+        "Decision": "gpt-6.2-sol",
         "Catalysts": "gpt-6.1-terra",
-        "Research": "gpt-6.1-sol",
-        "Valuation": "gpt-6.1-sol",
-        "Critique": "gpt-6.1-sol",
+        "Research": "gpt-6.1-terra",
+        "Valuation": "gpt-6.1-terra",
+        "Critique": "gpt-6.1-terra",
     }
     assert len(clients) == 5
     for options, model in clients:
         assert model.calls and {expected[schema] for schema in model.calls} == {options["model"]}
         assert options["service_tier"] == "default"
         assert options["base_url"] == "https://api.openai.com/v1"
-    expected_cost = {"gpt-6-astra": dec(".0075"), "gpt-6.1-sol": dec(".0015"), "gpt-6.1-terra": dec(".00075")}
+    expected_cost = {"gpt-6.2-sol": dec(".0015"), "gpt-6.1-terra": dec(".00075")}
     costs = [event["body"] for event in service.store.events("model_cost")]
     assert {event["model"] for event in costs} == set(expected_cost)
     for event in costs:
@@ -592,7 +592,7 @@ def test_role_models_route_and_charge_actual_roles(env, decision, monkeypatch):
 
 def test_heavy_route_uses_its_price_before_call():
     cfg = Settings.load("config.example.toml")
-    cfg.research_max_cost_usd = dec(".05")
+    cfg.research_max_cost_usd = dec(".03")
     budget = Budget(cfg)
     budget.model(100, "catalysts")
     with pytest.raises(ResearchLimit, match="estimated cost"):
@@ -813,7 +813,7 @@ def test_sec_documents_safe_urls_bounded_content_and_no_redirects(tmp_path):
         "mixed_incomplete",
     ],
 )
-@pytest.mark.parametrize("model_id", ["gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra"])
+@pytest.mark.parametrize("model_id", ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.1-terra"])
 def test_openai_responses_wire_contract_and_refusal(mode, model_id, monkeypatch, tmp_path):
     from langchain.agents.structured_output import StructuredOutputValidationError
     from langchain_openai import ChatOpenAI
@@ -1808,8 +1808,8 @@ def test_final_lead_cannot_override_normalization_gap(env, decision, monkeypatch
 
 def test_configured_budget_covers_most_expensive_cache_write():
     cfg = Settings.load("config.example.toml")
-    # Standard short-context 12h write rates, verified against provider pricing 2026-11-08.
-    write_rates = {"gpt-6-astra": dec(25), "gpt-6.1-sol": dec(5), "gpt-6.1-terra": dec("2.5")}
+    # Standard short-context 12h write rates, verified against provider pricing 2026-12-24.
+    write_rates = {"gpt-6.2-sol": dec(5), "gpt-6.1-terra": dec("2.5")}
     for role in ["research_lead", "business", "catalysts", "valuation", "adversarial"]:
         route = cfg.research_model(role)
         size = 10000

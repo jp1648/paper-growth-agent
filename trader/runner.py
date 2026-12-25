@@ -165,6 +165,7 @@ class Runner:
         for notify, subject in (
             (notifications.notify_fills, self.store),
             (notifications.notify_status, self.service),
+            (notifications.notify_research, self.store),
         ):
             try:
                 notify(subject)

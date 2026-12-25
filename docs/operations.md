@@ -127,7 +127,19 @@ To recover, stop the container and any other account process. Preserve the damag
 
 The container has CPU, memory and process limits. The CLI prevents a second listener for the same account/control directory on the same OS. Health remains an operational reconciliation check, not a certificate that OpenAI, research quality, or all data feeds are ready. Unknown-cost API failures retain their reserved daily allowance; a budget reservation is not a confirmed provider charge.
 
-## Telegram summaries and fill alerts
+## Telegram research, summaries and fill alerts
+
+After activation, maintenance delivers one brief per completed paper review, including WATCH,
+HOLD and research-only companies, even when no order follows. Each brief uses the original
+decision and reference price, describes both sides of the case, and links up to two cited SEC
+filings when available. An alert is a research snapshot. Only the separate broker fill message
+confirms a fill. Free screens are summarized separately.
+
+The first maintenance pass records the current journal position so old reviews are skipped.
+Subsequent passes handle one queued decision at a time in commit order, with a stable
+`research-decision:` identifier per run. Rate limits use the existing bounded retry policy.
+Unknown deliveries require manual resolution. The cursor advances past an unknown delivery
+so it cannot repeatedly block later reports.
 
 Daily summaries cover the interval since the last successful summary, up to seven days.
 They show the latest free screen, distinct symbols delayed by the daily budget, remaining
