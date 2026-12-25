@@ -344,3 +344,50 @@ def test_cited_cost_changes_under_bear_assumptions():
     ]
     calculations["calculation-2"]["inputs"]["years"] = 5
     assert bear_comparisons(saved, calculations) == []
+
+
+WEIGHTED = Settings(scenario_weights={"downside": "0.25", "base": "0.50", "upside": "0.25"})
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        {"downside": "0.25", "base": "0.5", "upside": "0.249999"},
+        {"downside": "-0.1", "base": "0.5", "upside": "0.6"},
+        {"downside": "0", "base": "0.5", "upside": "0.5"},
+        {"downside": "0.3", "base": "0.7"},
+        {"downside": "NaN", "base": "0.5", "upside": "0.5"},
+    ],
+)
+def test_invalid_probabilities_are_refused(weights):
+    with pytest.raises(ValueError):
+        Settings(scenario_weights=weights)
+
+
+def test_weighted_price_uses_one_joint_downside_and_one_margin():
+    from trader.paper_dispatch import fingerprint
+
+    assert "scenario_weights" not in CFG.model_dump(mode="json")
+    assert fingerprint(WEIGHTED) != fingerprint(CFG)
+    assert Settings.model_validate(WEIGHTED.model_dump(mode="json")) == WEIGHTED
+    value = valuation([item("120")])
+    test = price_test(value, CRITIQUE, "157.25", WEIGHTED, {"s"})
+    assert test["scenarios"]["values"] == {"downside": "80", "base": "200", "upside": "260"}
+    assert dec(test["scenarios"]["expected_value"]) == 185
+    assert test["limit"] == "157.25" and test["passes"]
+    assert purchase_objections(value, CRITIQUE, "157.26", WEIGHTED, {"s"})
+    assert price_test(value, CRITIQUE, "157.25", CFG, {"s"})["limit"] == "68.00"
+    assert not price_test(value, CRITIQUE | {"thesis_broken": True}, "1", WEIGHTED, {"s"})["passes"]
+
+
+def test_weighted_bear_is_a_ceiling_and_reserve_applies_to_each_case():
+    test = price_test(valuation([item(None)]), CRITIQUE, "1", WEIGHTED, {"s"})
+    assert test["scenarios"]["values"] == {"downside": "80.00", "base": "190.00", "upside": "250.00"}
+    test = price_test(valuation([item("210")]), CRITIQUE, "1", WEIGHTED, {"s"})
+    assert dec(test["scenarios"]["values"]["downside"]) == 0
+
+
+@pytest.mark.parametrize("bull", [None, "NaN", "100", "Infinity"])
+def test_weighting_needs_ordered_complete_equity_values(bull):
+    test = price_test(valuation() | {"bull_value": bull}, CRITIQUE, "1", WEIGHTED, {"s"})
+    assert test["stops"] and not test["passes"] and test["limit"] is None

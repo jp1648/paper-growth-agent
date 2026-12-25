@@ -1156,3 +1156,53 @@ def test_finite_cash_evaluation_requires_provenance_and_report_citations(normali
     calc["inputs"]["finite_cash_adjustments"][0]["year"] = 1
     case["inputs"]["sources"][-1]["original_source"] = False
     assert "unverified_financial_provenance" in score(case, candidate)["failures"]
+
+
+def test_schedule_applies_once_to_custom_calculation_and_survives_replay(normalization):
+    from trader.research_team import check_normalization
+
+    desk, source, bridge = normalization
+    tool = next(item for item in desk.tools() if item.name == "value_scenarios")
+    args = {**_batch_args(source, bridge), "years": 2, "terminal_multiples": ["2"] * 3}
+    before = tool.invoke(args)
+    payment = {
+        "year": 1,
+        "amount_usd": "-88",
+        "rationale": "Dated equity commitment",
+        "evidence_ids": ["assumptions"],
+    }
+    plan = desk.starting_valuation = {"scheduled_investments": [payment]}
+    result = tool.invoke(args)
+    assert dec(result["base_value"]) == dec(before["base_value"]) - 1
+    assert tool.invoke(result["inputs"]) == result
+    check_normalization(plan, result["inputs"])
+    with pytest.raises(ValueError, match="dated equity"):
+        check_normalization(plan, before["inputs"])
+    with pytest.raises(ValueError, match="separate sources"):
+        check_normalization(
+            plan,
+            {
+                **result["inputs"],
+                "normalization_bridge": {
+                    "adjustments": [
+                        {
+                            "category": "financial_asset_reinvestment",
+                            "annual_delta_usd": "-88",
+                            "evidence_ids": ["assumptions"],
+                        }
+                    ]
+                },
+            },
+        )
+    assert not tool.invoke({**args, "finite_cash_adjustments": [payment, payment]})["available"]
+    with pytest.raises(ValueError, match="stale annual"):
+        check_normalization(
+            {
+                "share_basis": {
+                    "annual": bridge["valuation_shares"],
+                    "valuation_shares": "79",
+                    "date": "2026-10-30",
+                }
+            },
+            before["inputs"],
+        )

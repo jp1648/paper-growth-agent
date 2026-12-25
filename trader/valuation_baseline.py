@@ -5,7 +5,7 @@ growth, return and terminal figures are published rules, and every deterministic
 """
 
 import re
-from datetime import date
+from datetime import date, datetime
 from itertools import pairwise
 
 from .financials import valuation_components
@@ -146,24 +146,93 @@ def terminal_multiples():
 
 
 def share_base(source, period_end, cutoff):
-    """Larger of cover-page shares and annual diluted average, so dilution is never understated."""
+    """Use one interim filing, retaining the higher of quarterly and YTD dilution."""
     facts = source["content"]["facts"]
-    cover = [
-        row
-        for row in facts.get("EntityCommonStockSharesOutstanding", {}).get("shares", [])
-        if period_end <= row.get("end", "") < cutoff.date().isoformat() and dec(row["val"]) > 0
+    annual = dec(annual_history(source, cutoff)[period_end][SHARES]["val"])
+    diluted, as_of = annual, period_end
+    reason = f"Annual diluted average {annual}."
+
+    def available(tag):
+        return [
+            r
+            for r in facts.get(tag, {}).get("shares", [])
+            if period_end <= r.get("end", "") <= r.get("filed", "") < cutoff.date().isoformat()
+            and dec(r["val"]) > 0
+        ]
+
+    interim = [
+        r
+        for r in available(SHARES)
+        if r.get("form") in {"10-Q", "10-Q/A"}
+        and r.get("start", "") > period_end
+        and re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", r.get("accn") or "")
+        and 75 <= (date.fromisoformat(r["end"]) - date.fromisoformat(r["start"])).days <= 285
     ]
-    history = annual_history(source, cutoff)
-    diluted = dec(history[period_end][SHARES]["val"])
-    if not cover:
-        return diluted, period_end, "Annual diluted average; no later single-class cover-page count is filed."
-    latest = max(cover, key=lambda row: (row["end"], row["filed"]))
-    count = dec(latest["val"])
-    return (
-        max(count, diluted),
-        latest["end"],
-        f"Larger of {count} cover-page shares dated {latest['end']} and {diluted} annual diluted average shares.",
+    if interim:
+        latest = max(interim, key=lambda r: (r["end"], r["filed"]))
+        same = [r for r in interim if (r["end"], r["filed"]) == (latest["end"], latest["filed"])]
+        starts = {r["start"] for r in same}
+        duration = (date.fromisoformat(latest["end"]) - date.fromisoformat(max(starts))).days
+        counts = {dec(r["val"]) for r in same}
+        if (
+            duration <= 105
+            and len({r["accn"] for r in same}) == 1
+            and len({(r["start"], dec(r["val"])) for r in same}) == len(starts)
+        ):
+            diluted, as_of = max(counts), latest["end"]
+            reason = f"Latest interim diluted counts through {as_of}: {', '.join(map(str, sorted(counts)))}. Use the highest, replacing annual {annual}. Reconcile legacy awards separately."
+        else:
+            reason += " Interim disclosure ambiguous or missing a quarter. Retain annual proxy."
+    for tag in ("CommonStockSharesOutstanding", "EntityCommonStockSharesOutstanding"):
+        points = [r for r in available(tag) if r["end"] >= as_of]
+        if points:
+            latest = max(points, key=lambda r: (r["end"], r["filed"]))
+            floor = max(
+                dec(r["val"]) for r in points if (r["end"], r["filed"]) == (latest["end"], latest["filed"])
+            )
+            diluted = max(floor, diluted)
+            as_of = latest["end"]
+            reason += f" Outstanding floor {floor} dated {as_of}."
+    return diluted, as_of, reason
+
+
+def investment_schedule(text, cutoff):
+    """Read an explicit fiscal maturity table. Never spread a combined tail into perpetuity."""
+    body = " ".join(text.split())
+    header = re.search(
+        r"Future commitments by fiscal year as of ([A-Z][a-z]+ [0-9]{1,2}, [0-9]{4}), were as follows: "
+        r"Remainder of ([0-9]{4}(?: [0-9]{4}){1,9}) and thereafter Total \(In (millions|billions)\)",
+        body,
+        re.IGNORECASE,
     )
+    if not header:
+        return []
+    try:
+        stamp = datetime.strptime(header[1], "%B %d, %Y").date()
+    except ValueError:
+        return []
+    years = list(map(int, header[2].split()))
+    if (
+        not 0 < (cutoff.date() - stamp).days <= 120
+        or years != list(range(years[0], years[0] + len(years)))
+        or years[0] not in (stamp.year, stamp.year + 1)
+    ):
+        return []
+    rows = re.findall(
+        r"\bEquity investments ((?:\$? ?(?:[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|[—–-])(?: |$))+)",
+        body[header.end() : header.end() + 1200],
+        re.IGNORECASE,
+    )
+    if len(rows) != 1:
+        return []
+    amounts = [
+        dec(0) if token in ("—", "–", "-") else dec(token)
+        for token in rows[0].replace("$", "").replace(",", "").split()
+    ]
+    if len(amounts) != len(years) + 1 or amounts[-2] or sum(amounts[:-1]) != amounts[-1]:
+        return []
+    scale = 10 ** (9 if header[3].lower() == "billions" else 6)
+    return [(i + 1, year, str(-amounts[i] * scale)) for i, year in enumerate(years) if amounts[i]]
 
 
 def starting_requests(source, cutoff, passages):
@@ -292,6 +361,12 @@ def starting_requests(source, cutoff, passages):
         "available": bool(requests),
         **({} if requests else {"reason": "Owner cash flow is not positive in any tested case"}),
         "period_end": period,
+        "share_basis": {
+            "valuation_shares": str(shares),
+            "date": share_date,
+            "reason": share_rationale,
+            "annual": str(row[SHARES]["val"]),
+        },
         "growth": growth,
         "annual_history_usd": trend,
         "requests": requests,

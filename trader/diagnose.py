@@ -5,9 +5,68 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
+from .config import ScenarioWeights
+from .financials import valuation_diagnostics
 from .models import ZERO, dec, dt, dumps
 from .purchase import bear_comparisons, earlier_flags, price_test, stress_summary, without_earlier_flags
 from .valuation_baseline import price_check
+
+
+def latest_valuations(database, count):
+    """Select completed decisions in journal order without opening a writable store."""
+    if count < 1:
+        raise ValueError("Use a positive valuation count")
+    with sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True) as db:
+        keys = db.execute(
+            """
+            SELECT json_extract(body,'$.run_key') FROM journal
+            WHERE kind='research_decision' AND scope=(
+                SELECT json_extract(body,'$.id') FROM documents
+                WHERE scope='global' AND kind='state' AND key='active'
+            ) AND json_extract(body,'$.valuation.base_value') IS NOT NULL
+            ORDER BY sequence DESC LIMIT ?
+        """,
+            (count,),
+        ).fetchall()
+    if not keys:
+        raise ValueError("No completed valuations in the active experiment")
+    return [load_run(database, run_key=key) for (key,) in keys]
+
+
+def cash_flow_audit(chosen, price):
+    """Show the normalized owner cash bridge and the reliance on terminal value."""
+    bridge = chosen.get("normalization_bridge")
+    if not bridge:
+        return None
+    inputs = chosen["inputs"]
+    assumptions = bridge["assumptions"]
+    changes = {
+        r["category"]: r["annual_delta_usd"] for r in assumptions["adjustments"] if dec(r["annual_delta_usd"])
+    }
+    starting = dec(bridge["historical_cfo_less_capex_usd"])
+    compensation = dec(bridge.get("future_compensation_cash_usd", bridge["sbc_expense_equivalent_usd"]))
+    cash = starting - compensation + sum(map(dec, changes.values()), ZERO)
+    shares = dec(assumptions["valuation_shares"])
+    return {
+        "period": inputs["financial_period_end"],
+        "historical_after_capex": str(starting),
+        "compensation": str(compensation),
+        "annual_changes": changes,
+        "owner_cash": str(cash),
+        "shares": str(shares),
+        "per_share": inputs["cash_flow_per_share"],
+        "reconciles": cash == dec(bridge["bridged_equity_cash_flow_usd"])
+        and shares > 0
+        and (cash / shares).quantize(dec(".000001")) == dec(inputs["cash_flow_per_share"]),
+        "finite_payments": [
+            (r["year"], r["amount_usd"]) for r in inputs.get("finite_cash_adjustments") or []
+        ],
+        "terminal_fractions": [
+            r["terminal_value_fraction"] for r in valuation_diagnostics(inputs, price)["rows"]
+        ]
+        if price and dec(price) > 0
+        else None,
+    }
 
 
 def load_run(database, *, run_key=None, symbol=None):
@@ -87,8 +146,10 @@ def diagnose(run, cfg):
     valuation, critique = reports.get("valuation") or {}, reports.get("adversarial") or {}
     decision = result.get("decision") or {}
     audit.setdefault("symbol", decision.get("symbol"))
-    quote = audit.get("quote") or {}
-    price = quote.get("ask") or (audit.get("research_reference") or {}).get("price")
+    quote = audit.get("quote") or result.get("quote") or {}
+    price = quote.get("ask") or (
+        audit.get("research_reference") or result.get("research_reference") or {}
+    ).get("price")
     stamps = [result.get("research_completed_at"), *(audit.get("team_report_times") or {}).values()]
     cutoff = max((s for s in stamps if s), key=dt, default=None)
     events = [(kind, body) for kind, body in audit.get("events", [])]
@@ -159,6 +220,13 @@ def diagnose(run, cfg):
         *without_earlier_flags(valuation, critique), price, cfg, {source["id"] for source in sources}
     )
     if chosen:
+        if cash := cash_flow_audit(chosen, price):
+            step(
+                "cash flow bridge",
+                cash["reconciles"],
+                f"Owner cash per share ${cash['per_share']} for {cash['period']}",
+                cash_flow=cash,
+            )
         rows = test["deductions"]
         taken = sum((dec(row["usd_per_share"]) for row in rows), ZERO)
         assumed = sum(not row["stated"] for row in rows)
@@ -168,11 +236,21 @@ def diagnose(run, cfg):
             if stress.get("below_bear")
             else ""
         )
+        scenarios = test.get("scenarios")
+        basis = (
+            f"weighted equity ${scenarios['expected_value']}"
+            if scenarios
+            else f"base ${test['base_value']}, less ${taken} for {len(rows)} risks ({assumed} at the standard allowance)"
+        )
+        prior = (result.get("price_test") or {}).get("limit")
         step(
             "most we may pay",
-            True,
-            f"${test['limit']}: base ${test['base_value']}, less ${taken} for {len(rows)} risks "
-            f"({assumed} at the standard allowance), less the {float(cfg.buy_margin_of_safety):.0%} margin{warning}",
+            test["limit"] is not None,
+            f"${test['limit']} from {basis}, less the {float(cfg.buy_margin_of_safety):.0%} margin{warning}"
+            if test["limit"] is not None
+            else "No supported price",
+            scenarios=scenarios,
+            original_limit=prior,
             bear_comparisons=bear_comparisons(valuation, calculations),
             deductions=[f"${row['usd_per_share']} {row['from']}: {row['issue'][:90]}" for row in rows],
         )
@@ -266,6 +344,9 @@ def render(report):
             "gaps",
             "deductions",
             "bear_comparisons",
+            "original_limit",
+            "scenarios",
+            "cash_flow",
             "vetoes",
             "reasons",
             "critic_objections",
@@ -280,7 +361,14 @@ def render(report):
 
 
 def main(args, cfg):
-    if args.input:
+    if args.weights:
+        downside, base, upside = args.weights
+        cfg = cfg.model_copy(
+            update={"scenario_weights": ScenarioWeights(downside=downside, base=base, upside=upside)}
+        )
+    if args.last is not None:
+        runs = latest_valuations(cfg.database, args.last)
+    elif args.input:
         saved = json.loads(Path(args.input).read_text())
         runs = (
             [{"run_key": None, **saved}]

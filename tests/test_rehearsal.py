@@ -347,8 +347,8 @@ def test_lead_who_buys_gets_the_limit_code_computed(rehearse, env):
 
 
 def test_limit_below_the_minimum_order_price_is_a_wait_not_a_lost_run(rehearse):
-    # Base value 96.03 less 95.00 leaves a limit of 87 cents, and an order must be priced at $1 or more.
-    report, broker, _ = rehearse("PG", "0.50", lead="BUY", limit="1.00", reductions=[("Collapse", "95.00")])
+    # Updated diluted shares give 96.65 less 95.65, leaving a limit of 85 cents, and an order must be priced at $1 or more.
+    report, broker, _ = rehearse("PG", "0.50", lead="BUY", limit="1.00", reductions=[("Collapse", "95.65")])
     assert broker.submits == 0 and step(report, "decision")["detail"] == "WATCH", render(report)
     assert "below the $1 minimum" in step(report, "decision")["vetoes"][0]
 
@@ -395,3 +395,22 @@ def test_price_rising_above_value_before_the_open_stops_the_order(rehearse, env,
     report, broker, _ = rehearse("PG", "40.00")
     assert broker.submits == 0
     assert any("purchase limit" in reason for reason in step(report, "execution")["reasons"])
+
+
+def test_weighted_replay_retains_original_and_reconciles_cash(rehearse):
+    from trader.config import ScenarioWeights
+    from trader.diagnose import latest_valuations
+
+    report, broker, desk = rehearse("AAPL", PRICES["AAPL"])
+    original = step(report, "most we may pay")["original_limit"]
+    (saved,) = latest_valuations(desk.cfg.database, 1)
+    cfg = desk.cfg.model_copy(
+        update={"scenario_weights": ScenarioWeights(downside=".25", base=".5", upside=".25")}
+    )
+    replayed = diagnose(saved, cfg)
+    details = step(replayed, "most we may pay")
+    assert details["original_limit"] == original
+    assert details["scenarios"]["expected_value"]
+    assert step(replayed, "cash flow bridge")["cash_flow"]["reconciles"]
+    assert latest_valuations(desk.cfg.database, 1) == [saved]
+    assert broker.submits == 0

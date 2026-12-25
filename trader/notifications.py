@@ -377,13 +377,15 @@ def _decision_text(store, body, costs):
     test = body.get("price_test") or {}
     if test.get("limit") is not None and test.get("price") is not None:
         lines.append(f"Reference ${test['price']} | Base ${test['base_value']} | Buy limit ${test['limit']}")
+        if scenarios := test.get("scenarios"):
+            lines.append(f"Weighted value ${dec(scenarios['expected_value']):.2f} before margin")
         if test.get("stops"):
             lines.append("Purchase blocked by research checks.")
         stress = stress_summary(test, body.get("valuation"))
         if stress:
             driver = stress["largest"]
             lines.append(
-                f"Risks −${stress['total']}, largest −${driver['usd_per_share']} "
+                f"Downside risks −${stress['total']}, largest −${driver['usd_per_share']} "
                 + textwrap.shorten(driver["issue"], 65)
             )
             if stress["below_bear"]:

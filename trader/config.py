@@ -29,6 +29,7 @@ OPTIONAL_DEFAULTS = {
     "research_specialist_turns": None,
     "overnight_research_hour": None,
     "research_screen_ratio": None,
+    "scenario_weights": None,
     "unquantified_risk_allowance": Decimal("0.05"),
 }
 
@@ -112,6 +113,20 @@ class ResearchModel(Model):
         ) / MILLION
 
 
+class ScenarioWeights(Model):
+    """Explicit, uncalibrated probabilities for mutually exclusive equity outcomes."""
+
+    downside: Decimal = Field(gt=0, lt=1, decimal_places=6)
+    base: Decimal = Field(gt=0, lt=1, decimal_places=6)
+    upside: Decimal = Field(gt=0, lt=1, decimal_places=6)
+
+    @model_validator(mode="after")
+    def probabilities(self):
+        if self.downside + self.base + self.upside != 1:
+            raise ValueError("Scenario probabilities must sum to one")
+        return self
+
+
 class Settings(Model):
     broker_url: str = PAPER_URL
     database: str = "state/ledger.sqlite"
@@ -130,6 +145,7 @@ class Settings(Model):
     price_tolerance: Decimal = Field(default=Decimal("0.005"), ge=0, le=Decimal("0.05"))
     max_spread_fraction: Decimal = Field(default=Decimal("0.005"), gt=0, le=Decimal("0.05"))
     max_quote_participation: Decimal = Field(default=Decimal("0.10"), gt=0, le=1)
+    scenario_weights: ScenarioWeights | None = None
     # Discount to researched value required before any purchase.
     buy_margin_of_safety: Decimal = Field(default=Decimal("0.15"), ge=0, lt=1)
     # Share of base value taken off for each risk nobody could put a number on.

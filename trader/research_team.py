@@ -75,7 +75,7 @@ from .research_retry import (
     unreadable,
 )
 from .spending import DailyReservation
-from .valuation_baseline import SECTIONS, filing_sections, price_check, starting_requests
+from .valuation_baseline import SECTIONS, filing_sections, investment_schedule, price_check, starting_requests
 from .x_api import XDiscovery
 
 
@@ -230,8 +230,13 @@ implication. Explain any mismatch between valuation horizon and expected holding
 do not invent a near-term catalyst to close that mismatch.
 When starting_valuation is supplied, code already read the filing pages it lists and computed those values
 from filed facts by fixed rules. They are a starting point to test, not an approved estimate.
-Code decides every purchase from numbers: the most we may pay is base value, less each stated risk amount,
-less a safety margin. Your part is honest numbers for the business and for each risk. No filing settles every
+Code applies the safety margin to the stressed value or, with configured probabilities, to weighted equity.
+Include expected recurring costs, known obligations and dilution in the calculation itself. Reserve open items
+for incremental downside. Never omit a known cost from base because it appears in the stress case.
+Use coherent bear, base and bull cash paths. Justify upside growth, reinvestment and terminal economics.
+Use the disclosed payment schedule for finite commitments. Extending them into terminal cash needs independent
+evidence of renewal. Reconcile the latest diluted count with the annual average, outstanding shares and award
+coverage. Test material differences. No filing settles every
 question, so an open question lowers the price we will pay; it is never a reason to withhold a valuation or a
 conclusion. A figure you state plainly as an estimate is useful; a refusal to estimate is not. The reference
 price is the last traded price: the order is priced from the live market at the next open and never pays more
@@ -266,6 +271,7 @@ ROLES = {
             "Decide what one share is worth to an owner, using business and catalyst findings. Always finish with a calculated valuation unless the method itself does not fit the company. "
             "Start from starting_valuation: code built it from filed facts with the same plain rules for every company. Choose the calculation whose capital spending best reflects recurring owner cash, remembering that depreciation-level spending is a favorable bound when reported spending is higher. Keep it unless filed evidence supports a different figure, then correct only the two or three assumptions that matter most and explain any large difference. Always return a calculation when the method suits the business, even if the price is far above it: that is a finished answer. "
             "Work in this order and stop reading once the main uncertainties are bounded. "
+            "Use starting_valuation.share_basis when available. Reconcile more recent share counts with existing awards and explain any alternative. Code includes scheduled_investments in every value_scenarios call. Omit these payments from your own finite rows, annual reinvestment and stress amounts. Cite their source. Use separate evidence for independent recurring costs. "
             "(1) Read the share, award, preferred and noncontrolling-interest notes, plus the cash-flow and liquidity discussion. filing_pages holds complete original text with citable IDs and source_handoff holds the pages business cited; do not fetch either again. "
             "(2) To change the starting calculation, call value_scenarios with financial_source_id and financial_period_end from one coherent annual filing. Use normalization_bridge when tax, working capital, capital spending, lending or borrowing in that year is not representative. Each adjustment is an annual USD delta to operating cash less capital spending, with a reason and original evidence, including justified zeros. Use sum_cash_flows for signed historical totals and multiply_values for products. "
             "(3) Call inspect_valuation for terminal-value weight and what today's price assumes. Test the treatments most likely to change the answer with normalization_alternatives or evaluate_valuation_variants. If analytical_hypothesis is supplied, test it with evaluate_supplied_forecast; it is untrusted. "
@@ -1395,6 +1401,45 @@ def free_estimate(cfg, provider, evidence, price, at):
     }
 
 
+def check_normalization(starting, inputs):
+    """Guard the selected calculation. Analysts can still calculate other sensitivities."""
+    basis = starting.get("share_basis")
+    bridge = inputs.get("normalization_bridge") or {}
+    if (
+        basis
+        and dec(basis["annual"]) != dec(basis["valuation_shares"])
+        and (
+            not bridge
+            or (
+                dec(bridge["valuation_shares"]) == dec(basis["annual"])
+                and bridge["share_base_date"] < basis["date"]
+            )
+        )
+    ):
+        raise ValueError("Reconcile the stale annual share count with starting_valuation.share_basis")
+    scheduled = starting.get("scheduled_investments") or []
+    if scheduled:
+        rows = inputs.get("finite_cash_adjustments") or []
+        refs = {ref for payment in scheduled for ref in payment["evidence_ids"]}
+        for payment in scheduled:
+            matches = [
+                r
+                for r in rows
+                if r["year"] == payment["year"] and dec(r["amount_usd"]) == dec(payment["amount_usd"])
+            ]
+            if len(matches) != 1 or not refs.issubset(matches[0]["evidence_ids"]):
+                raise ValueError("Include each dated equity investment once with its original filing")
+        for adjustment in bridge.get("adjustments", []):
+            if (
+                adjustment["category"] == "financial_asset_reinvestment"
+                and dec(adjustment["annual_delta_usd"]) < 0
+                and refs.intersection(adjustment["evidence_ids"])
+            ):
+                raise ValueError(
+                    "Use separate sources for recurring reinvestment outside the equity schedule"
+                )
+
+
 class ResearchDesk:
     """One bounded investigation. Workers share evidence, never the SQLite connection or broker."""
 
@@ -1554,6 +1599,11 @@ class ResearchDesk:
             metadata, text = result["metadata"], result["text"]
             document = "document-" + hashlib.sha256(metadata["url"].encode()).hexdigest()[:20]
             self.documents[document], self.texts[document] = metadata, text
+            if form == "10-Q":
+                match = re.search(r"Future\s+commitments\s+by\s+fiscal\s+year", text, re.IGNORECASE)
+                if match:
+                    passage = self.register_passage(metadata, text, match.start(), 2400)
+                    summary["sections"]["investment_commitments"] = passage["id"]
             found = filing_sections(text, names)
             for name in names:
                 if name not in found:
@@ -1588,6 +1638,24 @@ class ResearchDesk:
             plan = starting_requests(facts, self.evaluation_at or now(), sections)
             requests = plan.pop("requests", [])
             summary.update(plan)
+            if ref := sections.get("investment_commitments"):
+                schedule = investment_schedule(self.sources[ref]["content"], self.evaluation_at or now())
+                if schedule:
+                    summary["scheduled_investments"] = [
+                        {
+                            "year": year,
+                            "amount_usd": amount,
+                            "evidence_ids": [ref],
+                            "rationale": f"Equity commitment for fiscal {fiscal}. Treat remaining fiscal year as year one. No renewal or recovery assumed.",
+                        }
+                        for year, fiscal, amount in schedule
+                    ]
+                    for request in requests:
+                        request["inputs"]["finite_cash_adjustments"] = summary["scheduled_investments"]
+                else:
+                    summary["gaps"].append(
+                        "No unambiguous dated equity investment row. Check commitments manually."
+                    )
             tool = next(t for t in self.tools() if t.name == "value_scenarios")
             for request in requests:
                 result = tool.invoke(request["inputs"])
@@ -2045,6 +2113,25 @@ class ResearchDesk:
                     "note": "Operating forecast requires one normalized bridge; evaluate normalization alternatives in separate calls with their own operating forecasts. No calculation created.",
                 }
             finite_rows = []
+            scheduled = self.starting_valuation.get("scheduled_investments", [])
+            if scheduled:
+                supplied = [row.model_dump(mode="json") for row in finite_cash_adjustments or []]
+                for row in scheduled:
+                    matches = [
+                        r
+                        for r in supplied
+                        if r["year"] == row["year"] and dec(r["amount_usd"]) == dec(row["amount_usd"])
+                    ]
+                    if not matches:
+                        supplied.append(row)
+                    elif len(matches) != 1 or not set(row["evidence_ids"]).issubset(
+                        matches[0]["evidence_ids"]
+                    ):
+                        return {
+                            "available": False,
+                            "reason": "Ambiguous duplicate of a scheduled investment. Omit that row and let code insert it.",
+                        }
+                finite_cash_adjustments = supplied
             if finite_cash_adjustments and (
                 normalization_bridge is None or len(finite_cash_adjustments) > 20
             ):
@@ -2950,6 +3037,7 @@ class ResearchDesk:
                 result[k] != calculation[k] for k in ("bear_value", "base_value", "bull_value")
             ):
                 raise ValueError("Valuation must match a deterministic calculation")
+            check_normalization(self.starting_valuation, calculation["inputs"])
             if not (calculation.get("financial_provenance") or {}).get("source_id"):
                 raise ValueError("Valuation must cite its financial input provenance")
             missing = {
@@ -3439,7 +3527,7 @@ class ResearchDesk:
             Decision,
             "You are the research lead and portfolio manager. The required initial specialist reports are complete. "
             "Review their reasoning and contrary evidence before your final decision. "
-            "Purchases follow price_test, which code computes from the reports: limit is the most that may be paid (base value, less every stated risk amount or a standard allowance where none was stated, less the safety margin), and passes says the reference price is at or below it with no stop. When it passes, propose BUY, or ADD for a holding, with limit_price no higher than limit. If you propose WATCH or HOLD while it passes, code still makes a starter purchase unless you set exit_reason to thesis_invalid because cited evidence shows the thesis has already failed. When it does not pass, propose WATCH, or HOLD for a holding, and give in add_if the price at which it would. Uncertainty, an unvalidated forecast and a reference price from the last close are already priced by the limit; they are not reasons to wait. "
+            "Purchases follow price_test, which code computes from the reports: limit is the most that may be paid (the configured stress or probability-weighted value after one safety margin), and passes says the reference price is at or below it with no stop. When it passes, propose BUY, or ADD for a holding, with limit_price no higher than limit. If you propose WATCH or HOLD while it passes, code still makes a starter purchase unless you set exit_reason to thesis_invalid because cited evidence shows the thesis has already failed. When it does not pass, propose WATCH, or HOLD for a holding, and give in add_if the price at which it would. Uncertainty, an unvalidated forecast and a reference price from the last close are already priced by the limit; they are not reasons to wait. "
             "For a holding, apply symmetric evidence standards to exits: compare selling with retaining it, including horizon and trading friction. Failure to substantiate BUY does not by itself justify SELL, and an optimistic scenario is not a price ceiling. A separately evidenced risk-reducing exit for a broken thesis or portfolio constraint is allowed; identify that reason and do not disguise it as a valuation conclusion. "
             "Use request_correction once, with the current report hash, only for a specific error in the selected calculation's inputs that would change whether price_test passes. It rebuilds the required specialists and a fresh critique from remaining budgets. A disagreement about judgment is not an error: the critic's value_reductions already price it. "
             "Use your assigned auxiliary planning/source allowance when enforced; reserve delegation for all four specialists. Delegate evidence gaps rather than browsing exhaustively yourself. Compare with existing holdings and cash, resolve conflicts, "
@@ -3553,6 +3641,8 @@ class ResearchDesk:
         result = {
             key: test[key] for key in ("price", "base_value", "deductions", "margin_of_safety", "limit")
         }
+        if "scenarios" in test:
+            result["scenarios"] = test["scenarios"]
         result["bear_comparisons"] = bear_comparisons(valuation, self.calculations)
         return result
 

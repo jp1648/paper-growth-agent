@@ -29,6 +29,23 @@ Overnight WATCH and HOLD decisions finish without an order. Older deferred obser
 no execution replay after a software change. New triggers still apply. Actionable plans retain
 their original identifiers, workflow verification and live execution checks.
 
+### Updating cash flow and diluted shares
+
+The starting calculation uses the higher of the latest filed quarter and year-to-date diluted
+share averages from the same filing, subject to subsequent outstanding-share floors. The annual
+average remains the fallback when a recent quarter is missing or ambiguous. A new calculation
+using the old annual denominator must revisit its date when the newer share basis differs.
+Reconcile any awards outside that denominator separately and explain alternative share bases.
+
+For a current 10-Q fiscal commitments table with a supported layout, code checks the currency
+scale, consecutive years, equity investment row, total and empty combined tail. It treats the
+remaining fiscal year as forecast year one. It inserts the dated outflows into the starting and
+custom calculations, with their source, assuming no recovery or renewal. The selected calculation
+must retain them once. Independent recurring reinvestment needs separate evidence. This parser
+covers explicit schedules in millions or billions with a reporting date within 120 days. Review
+other layouts, contingent amounts, funding already completed and possible overlap manually.
+A historical replay keeps the original inputs. New assumptions require a new calculation.
+
 ## When paid research runs
 
 - The company has never been researched.
@@ -42,7 +59,7 @@ News alone does not trigger it. For a planned trade, news together with a 2% pri
 
 ## Price test (`trader/purchase.py`)
 
-The most that may be paid is:
+With `scenario_weights` omitted, the full stress case sets the limit.
 
 > (base value − every deduction) × (1 − `buy_margin_of_safety`)
 
@@ -64,9 +81,44 @@ the bear case before the safety margin triggers a review note. These comparisons
 automatically change limits. Economic overlap between differently described risks still
 requires judgment.
 
-Only these rule a purchase out at any price:
+### Probability-weighted pricing
 
-- No calculated valuation, or no cash-flow review.
+Set the optional top-level `scenario_weights` in the settings example to enable weighted paper
+pricing. All three probabilities must be positive and sum to one. The example weights are
+illustrative assumptions with no empirical calibration. Changing them changes the configuration
+fingerprint. Leave the running configuration alone when comparing historical cases.
+
+1. Put expected investment, financing, future employee compensation and known claims into the
+   cash flows or share count. Use finite payments for dated obligations. The analyst and critic
+   estimate only incremental adverse outcomes in the stress items.
+2. Use the lower of the saved bear value and base less the joint stated losses for downside.
+   Both describe downside, so subtracting one from the other would count it twice. A stress
+   milder than the bear case has no incremental effect under this rule.
+3. Keep the saved base and bull values as the other two paths. Subtract the same unquantified
+   reserve once from each of the three paths and floor shareholder value at zero in each.
+4. Multiply each value by its probability and add the three products. Apply the safety margin
+   once to that sum and round the final limit down to cents. Retain all purchase stops.
+
+Compare the latest six completed valuations in the active ledger without changing the settings,
+calling models or submitting orders. The three arguments are downside, base and upside.
+
+```sh
+uv run paper-agent diagnose --last 6 --weights 0.25 0.50 0.25
+uv run paper-agent diagnose --last 6 --weights 0.40 0.50 0.10
+```
+
+The report keeps the original purchase limit and shows each replayed equity value and weight.
+The cash-flow check reconciles cash after capital spending, compensation, annual adjustments
+and the share denominator. It lists finite payments separately and shows how much of each
+calculated value comes from the terminal assumption. Check the period of the diluted share
+count, whether a commitment really recurs, and whether growth requires more reinvestment.
+A successful arithmetic replay cannot establish those economic assumptions.
+
+### Purchase stops
+
+The following conditions rule a purchase out at any price.
+
+- No calculated valuation, or no cash-flow review. Weighted pricing also needs three finite, ordered values.
 - No critique, or one citing evidence the run did not keep.
 - The critic states the thesis has already failed (`thesis_broken`).
 - The research was saved as unresolved under the earlier rules. It needs fresh research.

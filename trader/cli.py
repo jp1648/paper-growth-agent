@@ -91,6 +91,13 @@ def main(argv=None):
         "diagnose", help="Explain saved research step by step; no model, broker, network or ledger write"
     )
     chosen = diagnosis.add_mutually_exclusive_group()
+    chosen.add_argument("--last", type=int, help="Most recent completed valuations in the active experiment")
+    diagnosis.add_argument(
+        "--weights",
+        nargs=3,
+        metavar=("DOWNSIDE", "BASE", "UPSIDE"),
+        help="Replay only. Three probabilities summing to one.",
+    )
     chosen.add_argument("--run-key")
     chosen.add_argument("--symbol", help="Latest saved run; default is the latest for every company")
     chosen.add_argument("--input", help="Runs saved earlier with --export")

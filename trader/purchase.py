@@ -5,7 +5,7 @@ the price we will pay by a standard allowance. It never stops the decision, beca
 settles every question and a rule that waits for that never buys anything.
 """
 
-from decimal import ROUND_DOWN, ROUND_UP
+from decimal import ROUND_DOWN, ROUND_UP, InvalidOperation
 
 from .claims import claim_gaps, stress_amount
 from .financials import cash_flow_reviewed
@@ -164,10 +164,36 @@ def stress_summary(test, valuation):
     }
 
 
+def weighted_scenarios(valuation, rows, weights):
+    """The joint stress and the saved bear are alternative downside estimates.
+
+    Stated incremental losses belong to the joint path. Keep standard allowances for
+    unquantified exposures in every path. The shareholder loss is capped at equity.
+    """
+    bear, base, bull = (dec(valuation[k]) for k in ("bear_value", "base_value", "bull_value"))
+    if not bear <= base <= bull or base <= ZERO:
+        raise ValueError("Invalid valuation order")
+    reserve = sum((dec(r["usd_per_share"]) for r in rows if not r["stated"]), ZERO)
+    stresses = sum((dec(r["usd_per_share"]) for r in rows if r["stated"]), ZERO)
+    values = {
+        "downside": max(ZERO, min(bear, base - stresses) - reserve),
+        "base": max(ZERO, base - reserve),
+        "upside": max(ZERO, bull - reserve),
+    }
+    probabilities = weights.model_dump()
+    expected = sum((values[key] * weight for key, weight in probabilities.items()), ZERO)
+    return {
+        "weights": weights.model_dump(mode="json"),
+        "values": {key: str(value) for key, value in values.items()},
+        "reserve": str(reserve),
+        "expected_value": str(expected),
+    }
+
+
 def price_test(valuation, critique, price, cfg, sources):
     """Whether research supports buying at price, with every number behind the answer.
 
-    limit = (base value - every deduction) x (1 - safety margin). An open question without a
+    Apply the margin once to either stressed or weighted equity. An open question without a
     figure, or an ownership claim nobody settled, costs unquantified_risk_allowance of base value.
     """
     valuation = valuation or {}
@@ -184,8 +210,17 @@ def price_test(valuation, critique, price, cfg, sources):
     if valuation.get("calculation_id") and valuation.get("base_value"):
         rows = deductions(valuation, critique, cfg.unquantified_risk_allowance)
         left = dec(valuation["base_value"]) - sum((dec(row["usd_per_share"]) for row in rows), ZERO)
+        result.update(base_value=valuation["base_value"], deductions=rows)
+        if cfg.scenario_weights is not None:
+            try:
+                scenarios = weighted_scenarios(valuation, rows, cfg.scenario_weights)
+            except (KeyError, ValueError, InvalidOperation):
+                stops.append("Weighted pricing requires finite ordered bear, base and bull values")
+                return result
+            result["scenarios"] = scenarios
+            left = dec(scenarios["expected_value"])
         limit = (max(left, ZERO) * (1 - cfg.buy_margin_of_safety)).quantize(CENT, rounding=ROUND_DOWN)
-        result.update(base_value=valuation["base_value"], deductions=rows, limit=str(limit))
+        result["limit"] = str(limit)
         result["passes"] = not stops and price is not None and dec(price) <= limit
     return result
 

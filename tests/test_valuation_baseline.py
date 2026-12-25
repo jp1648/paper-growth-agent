@@ -151,3 +151,44 @@ def test_free_estimate_uses_the_higher_case_so_only_expensive_stocks_are_skipped
     assert estimate["available"] and estimate["price"] == "200"
     assert dec(estimate["value_to_price"]) == (dec(estimate["base_value"]) / 200).quantize(dec("0.01"))
     assert not free_estimate(Settings(), None, evidence(cash=50), dec("200"), CUTOFF)["available"]
+
+
+def test_recent_dilution_uses_quarter_and_year_to_date_and_ignores_future_cover():
+    from trader.valuation_baseline import SHARES, share_base
+
+    company = source()
+    facts = company["content"]["facts"]
+    quarter = annual(8) | {"start": "2026-07-01", "end": "2026-09-30", "filed": "2026-10-30", "form": "10-Q"}
+    ytd = quarter | {"start": "2026-01-01", "val": 9}
+    facts[SHARES]["shares"].extend([quarter, ytd])
+    cover = quarter | {"end": "2026-10-20", "val": 7}
+    facts["EntityCommonStockSharesOutstanding"] = {
+        "shares": [cover, cover | {"filed": "2026-12-16", "val": 19}]
+    }
+    assert share_base(company, "2025-12-31", CUTOFF)[:2] == (9, "2026-10-20")
+    cover["val"] = 11
+    assert share_base(company, "2025-12-31", CUTOFF)[0] == 11
+    cover["val"] = 7
+    facts[SHARES]["shares"].append(quarter | {"val": 6})
+    assert share_base(company, "2025-12-31", CUTOFF)[0] == 10
+
+
+def test_only_unambiguous_dated_commitments_become_finite_cash():
+    from trader.valuation_baseline import investment_schedule
+
+    text = (
+        "Future commitments by fiscal year as of October 25, 2026, were as follows: "
+        "Remainder of 2027 2028 2029 2030 2031 2032 and thereafter Total (In billions) "
+        "Supply 2 1 1 1 1 1 7 Equity investments 5 11 2 2 — — 20 Capital expenditures 6"
+    )
+    assert investment_schedule(text, CUTOFF) == [
+        (1, 2027, "-5000000000"),
+        (2, 2028, "-11000000000"),
+        (3, 2029, "-2000000000"),
+        (4, 2030, "-2000000000"),
+    ]
+    for invalid in ["5 11 2 2 — — 21", "5 11 2 2 — 1 21", "5 11 2 — — 20"]:
+        assert not investment_schedule(text.replace("5 11 2 2 — — 20", invalid), CUTOFF)
+    assert not investment_schedule(text.replace("2029", "2030"), CUTOFF)
+    assert not investment_schedule(text.replace("billions", "unknown"), CUTOFF)
+    assert not investment_schedule(text, datetime(2027, 6, 1, tzinfo=UTC))
