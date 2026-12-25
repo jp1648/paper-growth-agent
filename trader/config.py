@@ -30,6 +30,7 @@ OPTIONAL_DEFAULTS = {
     "overnight_research_hour": None,
     "research_screen_ratio": None,
     "scenario_weights": None,
+    "market_discovery": False,
     "unquantified_risk_allowance": Decimal("0.05"),
 }
 
@@ -171,6 +172,7 @@ class Settings(Model):
     # Unset keeps research in the last preopen_minutes before the open.
     overnight_research_hour: int | None = Field(default=None, ge=18, le=23)
     # Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
+    market_discovery: bool = False
     research_screen_ratio: Decimal | None = Field(default=None, gt=0, le=5)
     model: str = "gpt-6.1-sol"
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
@@ -211,6 +213,24 @@ class Settings(Model):
     @property
     def research_universe(self) -> dict[str, Security]:
         return self.universe | self.research_only_universe
+
+    def research_security(self, symbol: str) -> Security | None:
+        """Only admission by the active experiment can extend SEC evidence access."""
+        if symbol in self.research_universe:
+            return self.research_universe[symbol]
+        if not self.market_discovery or not symbol:
+            return None
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(Path(self.database).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute(
+                """SELECT body FROM documents WHERE kind='discovery_identity' AND key=?
+                AND scope=(SELECT json_extract(body,'$.id') FROM documents
+                WHERE kind='state' AND scope='global' AND key='active')""",
+                (symbol,),
+            ).fetchone()
+        return Security.model_validate_json(row[0]) if row else None
 
     def research_model(self, role: str) -> ResearchModel:
         if role in self.role_models:

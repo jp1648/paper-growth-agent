@@ -161,12 +161,16 @@ class Runner:
         self.store.put("position_review", {"at": now(), "issues": issues})
         self.store.backup()
         from . import notifications
+        from .discovery import notify_discovery
 
-        for notify, subject in (
+        alerts = [
             (notifications.notify_fills, self.store),
             (notifications.notify_status, self.service),
             (notifications.notify_research, self.store),
-        ):
+        ]
+        if self.cfg.market_discovery:
+            alerts.append((notify_discovery, self.store))
+        for notify, subject in alerts:
             try:
                 notify(subject)
             except Exception as error:  # noqa: BLE001 - notification failure must not stop monitoring
@@ -417,7 +421,17 @@ class Runner:
         from .research_client import ResearchPending
 
         snap = self.store.get("snapshot")
+        pick = {}
         if symbols is None:
+            if (
+                phase == "preopen"
+                and self.cfg.market_discovery
+                and not study_id
+                and not self.store.get("active", "paper_study")
+            ):
+                from .discovery import choose
+
+                pick = choose(self.store, self.cfg, slot, now())
             symbols = set(self.cfg.research_universe) | {p["symbol"] for p in snap["positions"]}
         symbols = set(symbols)
         outcomes = []
@@ -434,11 +448,15 @@ class Runner:
                 if not self.store.get(symbol, "thesis")
             }
 
+        if pick:
+            symbols.add(pick["symbol"])
+
         def priority(symbol):
             attempted = self.store.get(symbol, "research_attempt") or {}
-            # Holdings first, then tradable symbols, then the most value for the price.
+            # Holdings first, then one discovery slot, then screened configured stocks.
             return (
                 symbol not in held,
+                symbol != pick.get("symbol"),
                 symbol in self.cfg.research_only_universe,
                 -dec(screen.get(symbol, {}).get("value_to_price", 0)),
                 attempted.get("at", ""),
@@ -537,9 +555,13 @@ class Runner:
                 payload = {
                     "symbol": symbol,
                     "run_key": run_key,
-                    "research_only": phase in {"preopen", "weekly"}
-                    or symbol in self.cfg.research_only_universe,
-                    "trigger": reason,
+                    "research_only": phase in {"preopen", "weekly"} or symbol not in self.cfg.universe,
+                    **({"discovery": pick} if symbol == pick.get("symbol") else {}),
+                    "trigger": (
+                        f"Discovery {pick['strategy']} on {pick['day']}. Independently verify the screen, latest filings and any deal terms and break risk. Research only."
+                        if symbol == pick.get("symbol")
+                        else reason
+                    ),
                     "fresh": not cached,
                     **({"study_id": study_id, "study_stratum": "safety"} if study_id else {}),
                 }
@@ -558,7 +580,7 @@ class Runner:
                         "action": d["action"],
                         "confidence": d["confidence"],
                         "execution": state["execution"]["status"],
-                        "trigger": reason,
+                        "trigger": payload["trigger"],
                     }
                 )
             except ResearchPending as pending_result:

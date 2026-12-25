@@ -1,0 +1,11 @@
+[Unit]
+Description=Screen the latest completed US session before overnight research
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 18:30:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 20:30:00 America/New_York
+Persistent=true
+Unit=trader-discovery.service
+
+[Install]
+WantedBy=timers.target

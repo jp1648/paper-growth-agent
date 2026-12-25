@@ -47,10 +47,20 @@ def validate_manifest(manifest, cfg, experiment_id):
     binding, context = manifest["binding"], manifest["context"]
     if not isinstance(binding, dict) or not isinstance(context, dict):
         raise TypeError("Invalid research manifest values")
+    security = cfg.research_security(context.get("symbol"))
+    signal = context.get("discovery")
     if (
         context.get("research_only") is not True
         or not isinstance(context.get("portfolio"), dict)
-        or context.get("symbol") not in cfg.research_universe
+        or not security
+        or (
+            context["symbol"] not in cfg.research_universe
+            and (
+                not isinstance(signal, dict)
+                or signal.get("symbol") != context["symbol"]
+                or signal.get("cik") != int(security.cik)
+            )
+        )
         or not isinstance(context.get("run_key"), str)
         or not experiment_id
         or experiment_id == "uninitialized"

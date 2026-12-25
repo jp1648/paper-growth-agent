@@ -16,6 +16,7 @@ class GraphState(TypedDict, total=False):
     run_key: str
     fresh: bool
     trigger: str
+    discovery: dict
     research_only: bool
     finalize_from: str
     accepted_research_reference: dict
@@ -306,7 +307,7 @@ def build_graph(service, team, *, research_client=None):
         return result
 
     def risk(s):
-        if s.get("research_only") or s["symbol"] in service.cfg.research_only_universe:
+        if s.get("research_only") or s["symbol"] not in service.cfg.universe:
             return {"risk": []}
         d = Decision.model_validate(s["decision"])
         prior = store.get(service.client_order_id(s["run_key"]), "intent")
@@ -316,7 +317,7 @@ def build_graph(service, team, *, research_client=None):
         return {"risk": reasons}
 
     def execution(s):
-        if s["symbol"] in service.cfg.research_only_universe:
+        if s["symbol"] not in service.cfg.universe:
             result = {"status": "research_only", "reason": "Symbol is excluded from execution universe"}
         elif s.get("research_only") and s["decision"]["action"] in {"WATCH", "HOLD"}:
             result = {"status": "no_order", "reason": "Research produced no trade plan"}

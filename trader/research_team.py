@@ -4071,7 +4071,7 @@ class ResearchDesk:
             decision["action"] in {"WATCH", "HOLD"}
             and test["passes"]
             and decision["exit_reason"] != "thesis_invalid"
-            and self.context["symbol"] not in self.cfg.research_only_universe
+            and self.context["symbol"] in self.cfg.universe
         ):
             self.code_purchase(decision, test)
         return {

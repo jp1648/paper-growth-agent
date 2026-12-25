@@ -38,6 +38,8 @@ preopen_minutes = 45
 # Uncomment to research the next session from this New York hour the evening before,
 # then carry out the plan at the open.
 # overnight_research_hour = 22
+# Run the separate end-of-day scanner as described in docs/operations.md.
+market_discovery = false
 # Skip paid research on stocks we do not hold unless a free estimate reaches this share of the price.
 # research_screen_ratio = "1.0"
 model = "gpt-6.1-terra" # Default: business, valuation, and adversarial research.

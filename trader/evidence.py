@@ -136,7 +136,7 @@ class EvidenceProvider:
 
     @traced("evidence.get")
     def get(self, symbol, fresh=False, *, acquisition_callback=None, cutoff=None):
-        if symbol not in self.cfg.research_universe:
+        if not self.cfg.research_security(symbol):
             raise ValueError("Symbol outside configured research universe")
         started_at = dt(cutoff) if cutoff is not None else now()
 
@@ -170,11 +170,11 @@ class EvidenceProvider:
 
     def fetch(self, symbol, *, started_at=None, acquisition_callback=None):
         started_at = started_at or now()
-        if symbol not in self.cfg.research_universe:
+        if not self.cfg.research_security(symbol):
             raise ValueError("Symbol outside configured research universe")
         if not self.cfg.sec_user_agent or "@" not in self.cfg.sec_user_agent:
             raise ValueError("Set SEC user-agent application name and contact email")
-        cik = self.cfg.research_universe[symbol].cik.zfill(10)
+        cik = self.cfg.research_security(symbol).cik.zfill(10)
         sources = []
         tags = {
             "Revenues",
@@ -304,7 +304,7 @@ class EvidenceProvider:
         cutoff = now()
         if not timedelta(0) <= cutoff - since < timedelta(days=365):
             raise ValueError("Filing freshness cutoff is outside recent submissions coverage")
-        cik = self.cfg.research_universe[symbol].cik.zfill(10)
+        cik = self.cfg.research_security(symbol).cik.zfill(10)
         raw = self.request(f"https://data.sec.gov/submissions/CIK{cik}.json").json()
         if str(raw.get("cik", "")).zfill(10) != cik:
             raise ValueError("SEC response company identity does not match configured CIK")
@@ -324,7 +324,7 @@ class EvidenceProvider:
         accession = filing["accessionNumber"]
         if not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
             raise ValueError("Invalid SEC accession")
-        cik = int(self.cfg.research_universe[symbol].cik)
+        cik = int(self.cfg.research_security(symbol).cik)
         base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/"
         raw = self.request(base + "index.json").json()
         items = [

@@ -239,3 +239,55 @@ only the diagnostic script, never an old operational ledger. External ephemeral
 IP addresses can change; use IAP/instance identity rather than a remembered IP.
 This drill retained the existing one-share paper position. It does not prove
 replacement-host failover, an in-flight broker request, disk loss or zone recovery.
+
+## US market discovery
+
+Set `market_discovery = true` on both executor and worker. Install the matching
+`deploy/trader-discovery.service` and `deploy/trader-discovery.timer` systemd units on
+the executor host, reload systemd and enable the timer. The timer runs at 18:30 and
+20:30 New York time on weekdays. The second pass skips a completed session. To
+catch up, start the service once. It runs `python -m trader.discovery --config CONFIG`
+in the executor container with its normal environment. This command uses read-only
+market APIs and writes to the active ledger. It never calls a model or submits orders.
+Requires an initialized account, SEC contact, Alpaca historical SIP access and a
+running, unpaused experiment outside a controlled study. Disable the timer and setting
+between runs to stop discovery. Preserve the ledger and original decision artifacts.
+
+The scanner joins active Alpaca US equities to unambiguous SEC exchange tickers.
+It requires a tradable listing, a simple one-to-five-letter ticker, common-stock
+name filters, a completed session close of at least $5 and $2M of price times
+volume. This excludes OTC, many share classes, funds, foreign receipts and illiquid
+names. Exchange and name filters are heuristics. New listings and missing or
+nonstandard filings can be absent. Historical SIP bars never replace execution quotes.
+
+- Deep value ranks the lower of earnings and free cash flow yields, both at least 8%.
+- Growth at a reasonable price requires 10–100% annual sales growth, 4% earnings
+  yield and 3% cash yield. Growth is capped at 30% for ranking.
+- Quality requires 15% cash margin, 10% net margin, cash from operations covering
+  income, and 4% cash yield. Rank uses margin times yield capped at 12%.
+- Special situations rank the latest eligible definitive merger proxy or tender
+  response per issuer over 60 days. Possible cash spreads rank by offer divided
+  by the historical close less one, from above zero through 30%. Ambiguous terms,
+  amendments and unparsed documents remain filing leads. Always verify current deal
+  status, approvals, timing, financing, costs and potential losses on failure.
+  The feed does not establish a hedged, executable or risk-free trade.
+
+Financial rankings require aligned annual SEC frames (same period and accession),
+positive earnings and cash after reported PP&E purchases, and exclude financial
+SICs 6000–6799 and multi-ticker issuers. Estimated capitalization uses annual diluted
+average shares times session close. Check splits, one-time items and share changes
+before relying on any ratio. These are screening inputs, separate from the normalized
+scenario valuation. Up to five names per strategy are retained in `market_discovery`
+and three shown per strategy in Telegram, with missing-source warnings. Failed
+coverage checks leave the previous report intact. Inspect systemd exit status and
+the report date before relying on it.
+
+The ordinary preopen runner prioritizes holdings, then at most one outside name
+from a screen no older than five days, then existing configured coverage. A nine-day
+rotation favors value and cash deals (three slots each), with one each for growth,
+quality and other filings. Empty categories fall back to value then deals and the
+other strategies. Existing theses, recently attempted names and changed CIKs are
+skipped. A frozen session pick and scoped issuer identity bind the research manifest.
+No extra funding is granted. The regular budget, pause, workflow and execution
+controls remain in force. Outside symbols cannot place orders or create deferred
+trade plans. A screen or ranking is not a completed analyst review.

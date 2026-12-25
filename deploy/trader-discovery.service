@@ -1,0 +1,9 @@
+[Unit]
+Description=Screen listed US equities with historical prices and SEC filings
+After=always-on.service docker.service
+Requisite=always-on.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+ExecStart=/usr/bin/docker exec trader-executor uv run --no-project --env-file /run/secrets/trader_env /opt/venv/bin/python -m trader.discovery --config /run/config.toml
