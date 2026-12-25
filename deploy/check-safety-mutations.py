@@ -102,7 +102,7 @@ MUTATIONS = {
     ),
     "research_only_never_bought": (
         "trader/research_team.py",
-        'and self.context["symbol"] not in self.cfg.research_only_universe',
+        'and self.context["symbol"] in self.cfg.universe',
         "and True",
     ),
     "never_above_approved": (
