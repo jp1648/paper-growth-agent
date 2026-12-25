@@ -6,7 +6,12 @@ from .accounting import recent_turnover, remaining, reserved
 from .models import ZERO, dec, dt
 
 
-def daily_loss(account, activities, calendar, at, fraction):
+def rollover_window(day, at):
+    local = at.astimezone(ZoneInfo("America/New_York"))
+    return local.date().isoformat() == day and local.hour < 4
+
+
+def daily_loss(account, activities, calendar, at, fraction, *, previous=None):
     """Use broker prior-close equity, never the first balance observed after downtime."""
     local = at.astimezone(ZoneInfo("America/New_York"))
     result = {"date": local.date().isoformat(), "valid": False, "breached": False}
@@ -19,12 +24,16 @@ def daily_loss(account, activities, calendar, at, fraction):
             sessions[day] = session
         prior = max(day for day in sessions if day < result["date"])
         session = sessions[prior]
-        if account.get("balance_asof") != prior or session["close"] != "16:00":
-            raise ValueError("Prior-close date or regular-close baseline is unverified")
+        close = session["close"]
+        # Legacy regular-session records may omit the opening time. Early
+        # closes require both boundaries from the broker calendar.
+        opening = session.get("open", "09:30" if close == "16:00" else None)
+        if close not in ("13:00", "16:00") or opening != "09:30":
+            raise ValueError("Unsupported broker session")
         baseline = dec(account["last_equity"])
         if baseline <= 0 or dec(account["intraday_adjustments"]) != 0:
             raise ValueError("Prior-close equity or intraday adjustments are unsupported")
-        cutoff = datetime.fromisoformat(prior + "T16:00:00").replace(tzinfo=local.tzinfo)
+        cutoff = datetime.fromisoformat(prior + "T" + close).replace(tzinfo=local.tzinfo)
         flows = ZERO
         for activity in activities:
             if activity["activity_type"] not in {"CSD", "CSW"}:
@@ -44,11 +53,26 @@ def daily_loss(account, activities, calendar, at, fraction):
             if after:
                 flows += dec(activity["net_amount"])
         pnl = dec(account["equity"]) - baseline - flows
+        if account.get("balance_asof") != prior:
+            # A known pre-rollover snapshot is never a substitute for today's loss basis.
+            if (
+                previous
+                and rollover_window(result["date"], at)
+                and prior == (local.date() - timedelta(days=1)).isoformat()
+                and account.get("balance_asof") == previous["date"] == max(d for d in sessions if d < prior)
+                and baseline == dec(previous["equity"])
+            ):
+                result.update(
+                    rollover_pending=True, expected_date=prior, error="Awaiting broker prior-close equity"
+                )
+                return result
+            raise ValueError("Unverified prior-close date")
         threshold = baseline * fraction
         result.update(
             valid=True,
             baseline_equity=baseline,
             baseline_date=prior,
+            session_close=close,
             capital_flows=flows,
             pnl=pnl,
             threshold_usd=threshold,

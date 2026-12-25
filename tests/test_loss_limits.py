@@ -362,3 +362,102 @@ def test_conflicting_calendar_blocks_actual_entry(env, decision, monkeypatch):
     assert not service.store.get("loss_limit")["daily"]["valid"]
     assert service.execute(decision, "conflicting-calendar")["status"] == "rejected"
     assert broker.submits == 0
+
+
+@pytest.mark.parametrize("day", ["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"])
+def test_early_close_is_actual_flow_cutoff_through_holiday_weekend(day):
+    calendar = [{"date": "2026-12-24", "open": "09:30", "close": "13:00"}]
+    account = {
+        "last_equity": "100000",
+        "balance_asof": "2026-12-24",
+        "equity": "108000",
+        "intraday_adjustments": "0",
+    }
+    at = datetime.fromisoformat(day + "T15:00:00+00:00")
+    flow = {"activity_type": "CSD", "net_amount": "10000", "transaction_time": "2026-12-24T18:00:01+00:00"}
+    result = daily_loss(account, [flow], calendar, at, dec(".02"))
+    assert result["valid"] and result["breached"] and result["pnl"] == -2000
+    assert result["session_close"] == "13:00"
+    flow["transaction_time"] = "2026-12-24T18:00:00+00:00"
+    assert not daily_loss(account, [flow], calendar, at, dec(".02"))["valid"]
+    flow["transaction_time"] = "2026-12-24T17:59:59+00:00"
+    assert daily_loss(account, [flow], calendar, at, dec(".02"))["pnl"] == 8000
+
+
+def overnight(env, monkeypatch):
+    service, broker, _ = env
+    stamp = datetime.fromisoformat("2026-10-22T03:59:00-04:00")
+    for module in ("service", "health", "runner", "models"):
+        monkeypatch.setattr("trader." + module + ".now", lambda: stamp)
+    broker.at = stamp
+    broker.open = False
+    Runner(service, None).maintain()
+    return service, broker
+
+
+def test_rollover_is_monitoring_only_then_freezes_real_close(env, monkeypatch, decision):
+    service, broker = overnight(env, monkeypatch)
+    store = service.store
+    daily = store.get("loss_limit")["daily"]
+    assert daily["rollover_pending"] and not daily["valid"]
+    assert check_health(service.cfg)
+    assert not store.get("2026-10-22", "daily_loss_baseline")
+    assert "Daily loss baseline unavailable; new exposure blocked" in service.evaluate(decision)[0]
+    assert not broker.submits
+    broker.raw_account.update(balance_asof="2026-10-21", last_equity="99980")
+    service.reconcile()
+    assert not check_health(service.cfg)
+    assert store.get("2026-10-22", "daily_loss_baseline")["equity"] == "99980"
+    broker.raw_account.update(balance_asof="2026-10-20", last_equity="100000")
+    service.reconcile()
+    with pytest.raises(ValueError, match="Daily loss baseline"):
+        check_health(service.cfg)
+
+
+def test_pending_health_expires_without_another_poll(env, monkeypatch):
+    service, _ = overnight(env, monkeypatch)
+    assert check_health(service.cfg)
+    monkeypatch.setattr("trader.health.now", lambda: datetime.fromisoformat("2026-10-22T04:00:00-04:00"))
+    with pytest.raises(ValueError, match="Daily loss baseline"):
+        check_health(service.cfg)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("last_equity", "99999"),
+        ("balance_asof", "2026-10-19"),
+        ("balance_asof", None),
+        ("intraday_adjustments", "10"),
+    ],
+)
+def test_unknown_balance_is_not_rollover(env, monkeypatch, field, value):
+    service, broker = overnight(env, monkeypatch)
+    broker.raw_account[field] = value
+    service.reconcile()
+    with pytest.raises(ValueError, match="Daily loss baseline"):
+        check_health(service.cfg)
+
+
+@pytest.mark.parametrize(
+    "key,changes",
+    [
+        ("loss_limit", {"latched": True}),
+        ("position_review", {"issues": ["review"]}),
+        ("reconciliation", {"ok": False}),
+        ("heartbeat", {"at": "2026-10-20T03:59:00-04:00"}),
+    ],
+)
+def test_expected_rollover_does_not_hide_other_failures(env, monkeypatch, key, changes):
+    service, _ = overnight(env, monkeypatch)
+    assert check_health(service.cfg)
+    service.store.put(key, service.store.get(key) | changes)
+    with pytest.raises(ValueError):
+        check_health(service.cfg)
+
+
+def test_changed_session_close_invalidates_frozen_baseline(env):
+    service, broker, _ = env
+    broker.end = "13:00"
+    service.reconcile()
+    assert not service.store.get("loss_limit")["daily"]["valid"]

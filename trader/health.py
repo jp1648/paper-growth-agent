@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .config import Settings
 from .models import dt, now
+from .risk import rollover_window
 
 
 def check_health(cfg):
@@ -26,18 +27,29 @@ def check_health(cfg):
         recon = read(experiment["id"], "reconciliation")
         if not heartbeat or not recon or not recon.get("ok"):
             raise ValueError("Heartbeat or successful reconciliation missing")
-        for item in (heartbeat, recon):
-            age = (now() - dt(item["at"])).total_seconds()
+        current = now()
+        limit = read(experiment["id"], "loss_limit")
+        if not limit or not limit.get("at"):
+            raise ValueError("Daily loss baseline missing")
+        for item in (heartbeat, recon, limit):
+            age = (current - dt(item["at"])).total_seconds()
             if not -5 <= age <= max(300, cfg.poll_seconds * 5):
                 raise ValueError("Monitoring or reconciliation is stale")
         review = read(experiment["id"], "position_review")
-        limit = read(experiment["id"], "loss_limit")
-        if limit and limit.get("latched"):
+        if limit.get("latched") or limit.get("breached"):
             raise ValueError("Portfolio loss limit requires operator attention")
-        if limit and not limit.get("daily", {}).get("valid", True):
+        daily = limit.get("daily") or {}
+        pending = (
+            daily.get("rollover_pending") is True
+            and daily.get("valid") is False
+            and daily.get("breached") is False
+            and rollover_window(daily.get("date"), current)
+        )
+        if daily.get("breached") or (daily.get("valid") is not True and not pending):
             raise ValueError("Daily loss baseline requires operator attention")
         if review and review.get("issues"):
             raise ValueError("Held-position review requires operator attention")
+        return pending
 
 
 def main():
@@ -45,11 +57,14 @@ def main():
     parser.add_argument("--config", default="config.toml")
     args = parser.parse_args()
     try:
-        check_health(Settings.load(args.config))
+        pending = check_health(Settings.load(args.config))
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"Unhealthy: {type(error).__name__}")
         return 1
-    print("Healthy: recent monitoring and successful reconciliation")
+    if pending:
+        print("Monitoring current. Awaiting overnight broker balance. New purchases blocked.")
+    else:
+        print("Healthy: recent monitoring and successful reconciliation")
     return 0
 
 

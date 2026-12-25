@@ -280,16 +280,28 @@ class Service:
         day = stamp.astimezone(ZoneInfo("America/New_York")).date()
         try:
             calendar = self.broker.calendar((day - timedelta(days=20)).isoformat(), day.isoformat())
+            saved = self.store.get(day.isoformat(), "daily_loss_baseline")
+            previous = self.store.get((day - timedelta(days=1)).isoformat(), "daily_loss_baseline")
             daily = daily_loss(
-                snapshot.account, self.store.activities(), calendar, stamp, self.cfg.max_daily_loss_fraction
+                snapshot.account,
+                self.store.activities(),
+                calendar,
+                stamp,
+                self.cfg.max_daily_loss_fraction,
+                previous=previous if saved is None else None,
             )
         except (httpx.HTTPError, ValueError, TypeError, RuntimeError, KeyError) as error:
             daily = {"date": day.isoformat(), "valid": False, "breached": False, "error": safe_error(error)}
         if daily["valid"]:
-            baseline = {"equity": str(daily["baseline_equity"]), "date": daily["baseline_date"]}
-            saved = self.store.get(daily["date"], "daily_loss_baseline")
-            if saved and (
-                dec(saved["equity"]) != dec(baseline["equity"]) or saved["date"] != baseline["date"]
+            baseline = {
+                "equity": str(daily["baseline_equity"]),
+                "date": daily["baseline_date"],
+                "close": daily["session_close"],
+            }
+            if saved is not None and (
+                dec(saved["equity"]) != dec(baseline["equity"])
+                or saved["date"] != baseline["date"]
+                or saved.get("close", "16:00") != baseline["close"]
             ):
                 daily.update(valid=False, error="Broker revised the frozen daily loss baseline")
             elif not saved:

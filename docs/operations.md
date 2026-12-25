@@ -332,3 +332,27 @@ afternoon digest highlights new symbols, price changes of at least 1% and new
 coverage gaps. No empty digest is sent. Inspect the timer, service exit status,
 `intraday_screen` records, source operation IDs and Telegram delivery records.
 Disable the timer and setting to stop these checks without affecting evening scans.
+
+## Overnight loss monitoring
+
+The daily loss check uses the prior trading session from the broker calendar,
+including across weekends and holidays. A 13:00 New York close with a 09:30 open
+is supported alongside the usual 16:00 close. The session close determines the
+cash movement cutoff. A movement exactly at that cutoff remains ambiguous. The
+first verified baseline freezes date, equity and close for the day. Earlier
+records without a close were verified against 16:00.
+
+From midnight until 04:00 New York time on the calendar day after a session,
+the prior broker balance can still be rolling forward. The monitor recognizes
+this only when its date and value match yesterday's frozen baseline, the date
+is the preceding session in the broker calendar, and no new baseline has been
+frozen today. The ledger marks this as daily.rollover_pending with daily.valid
+false. The health command reports the wait without firing the general outage
+alert. Purchases and manual resume stay blocked. Existing buy cancellation,
+protective exits and the cumulative loss latch retain their usual rules.
+
+At 04:00 the exception expires even if no new poll has run. Missing or changed
+data, unsupported sessions, stale monitoring, failed reconciliation, a loss
+breach or position review problems still fail health. Investigate those alerts
+using the current ledger and broker evidence. Do not manually substitute a
+balance or clear a latch to resolve a delayed update.
