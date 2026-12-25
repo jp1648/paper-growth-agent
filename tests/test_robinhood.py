@@ -207,7 +207,9 @@ def test_real_sdk_initialize_catalog_and_call_contract(monkeypatch, tmp_path):
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": message["id"], "result": result})
 
     original = module.ResearchTransport
-    monkeypatch.setattr(module, "ResearchTransport", lambda: original(httpx.MockTransport(handle)))
+    monkeypatch.setattr(
+        module, "ResearchTransport", lambda **kwargs: original(httpx.MockTransport(handle), **kwargs)
+    )
     monkeypatch.setattr(module, "OAuthClientProvider", lambda **kwargs: None)
     original_session = module.ClientSession
     timeouts = []
@@ -343,7 +345,7 @@ def test_evidence_adapter_uses_thread_local_ledger_connection(adapter, monkeypat
 
     from trader.evidence import EvidenceProvider
 
-    monkeypatch.setattr("trader.robinhood.RobinhoodClient", lambda _path: FakeClient())
+    monkeypatch.setattr("trader.robinhood.RobinhoodClient", lambda _path, **kwargs: FakeClient())
     provider = EvidenceProvider(adapter.cfg, adapter.store, None)
     with ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(provider.research_data, "AAPL", "get_financials", {"symbol": "AAPL"}).result()

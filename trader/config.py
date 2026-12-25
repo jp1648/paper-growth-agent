@@ -31,6 +31,7 @@ OPTIONAL_DEFAULTS = {
     "research_screen_ratio": None,
     "scenario_weights": None,
     "market_discovery": False,
+    "robinhood_intraday": False,
     "unquantified_risk_allowance": Decimal("0.05"),
 }
 
@@ -190,6 +191,7 @@ class Settings(Model):
     research_max_output_tokens: int = Field(default=3000, ge=256, le=12000)
     research_max_cost_usd: Decimal = Field(default=Decimal(20), gt=0, le=100)
     research_daily_cost_usd: Decimal = Field(default=Decimal(20), ge=0, le=1000)
+    robinhood_intraday: bool = False
     robinhood_enabled: bool = False
     robinhood_daily_calls: int = Field(default=12, ge=0, le=100)
     robinhood_cache_hours: int = Field(default=4, ge=1, le=24)

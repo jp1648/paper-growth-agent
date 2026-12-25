@@ -170,6 +170,10 @@ class Runner:
         ]
         if self.cfg.market_discovery:
             alerts.append((notify_discovery, self.store))
+        if self.cfg.robinhood_intraday:
+            from .intraday import notify_intraday
+
+            alerts.append((notify_intraday, self.store))
         for notify, subject in alerts:
             try:
                 notify(subject)

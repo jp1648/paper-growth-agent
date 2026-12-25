@@ -3,6 +3,7 @@
 import fcntl
 import hashlib
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -12,23 +13,33 @@ from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
 from .models import dt, dumps, now
 from .observability import traced
-from .robinhood_mcp import ENDPOINT, TOOLS, RobinhoodClient, RobinhoodUnavailable, validate_schema
+from .robinhood_mcp import (
+    ENDPOINT,
+    MARKET_TOOLS,
+    TOOLS,
+    RobinhoodClient,
+    RobinhoodUnavailable,
+    validate_schema,
+)
 
 
 class RobinhoodResearch:
-    def __init__(self, cfg, store, client=None):
+    def __init__(self, cfg, store, client=None, *, intraday=False):
+        self.intraday = intraday
         self.cfg, self.store = cfg, store
-        self.client = client or RobinhoodClient(Path(cfg.database).resolve().parent / "robinhood-oauth.json")
+        self.client = client or RobinhoodClient(
+            Path(cfg.database).resolve().parent / "robinhood-oauth.json", intraday=intraday
+        )
 
     @traced("robinhood.catalog")
     def catalog(self):
-        if not self.cfg.robinhood_enabled:
+        if not (self.cfg.robinhood_intraday if self.intraday else self.cfg.robinhood_enabled):
             return {"state": "unavailable", "tools": {}, "gap": "Robinhood research disabled"}
         try:
             result = self.client.run()
             if (
                 not isinstance(result, dict)
-                or not set(result) <= TOOLS
+                or not set(result) <= (MARKET_TOOLS if self.intraday else TOOLS)
                 or len(dumps(result).encode()) > 64_000
             ):
                 raise RobinhoodUnavailable("Invalid catalog")
@@ -44,7 +55,7 @@ class RobinhoodResearch:
 
     @traced("robinhood.research")
     def fetch(self, symbol, name, arguments):
-        if symbol not in self.cfg.research_universe or name not in TOOLS:
+        if self.intraday or symbol not in self.cfg.research_universe or name not in TOOLS:
             raise ValueError("Only configured symbols and allowlisted research capabilities are allowed")
         if not isinstance(arguments, dict) or len(dumps(arguments).encode()) > 8000:
             raise ValueError("Research arguments must be a bounded object")
@@ -57,6 +68,16 @@ class RobinhoodResearch:
             raise ValueError("Research argument CIK differs from requested company")
         if not self.cfg.robinhood_enabled:
             return self.gap("disabled")
+        return self._locked(symbol, name, arguments)
+
+    def market(self, slot, name, arguments):
+        if not self.intraday or not self.cfg.robinhood_intraday or name not in MARKET_TOOLS:
+            raise ValueError("Intraday research unavailable")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-(am|pm)", slot):
+            raise ValueError("Invalid intraday session")
+        return self._locked("MARKET:" + slot, name, arguments)
+
+    def _locked(self, symbol, name, arguments):
         path = self.store.control_path(self.cfg.control_dir, "robinhood-research", ".lock")
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as lock:

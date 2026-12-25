@@ -291,3 +291,44 @@ skipped. A frozen session pick and scoped issuer identity bind the research mani
 No extra funding is granted. The regular budget, pause, workflow and execution
 controls remain in force. Outside symbols cannot place orders or create deferred
 trade plans. A screen or ranking is not a completed analyst review.
+
+## Intraday Robinhood screens
+
+Enable `robinhood_intraday` with the same configuration on both services. This is
+independent of model access through `robinhood_enabled`. Keep evening discovery
+enabled for merger inputs. Use the existing private Robinhood OAuth connection.
+The intraday client admits only `preview_scan`, `get_earnings_calendar` and
+`get_equity_quotes`. It cannot edit saved scans, inspect accounts or trade.
+A rejected catalog initialization may refresh OAuth once under the token lock.
+A tool call with an uncertain result stays blocked until reconciled.
+
+Install the matching `deploy/trader-intraday.service` and `deploy/trader-intraday.timer`,
+reload systemd, then enable and start the timer on the executor host. It runs
+at 10:30 and 14:30 New York time on weekdays. A fresh Alpaca paper clock must
+confirm regular trading within 15 minutes of the scheduled time. Closures, pauses,
+controlled studies and ended experiments skip acquisition. Each window uses up to
+six requests against the shared daily ceiling of 12. Catalog lookups are separate.
+No paid language model runs are started by this service.
+
+Robinhood returns at most 200 preview rows per screen. Screen leads require
+equities above $5 and $1B capitalization, with at least $1M in price times
+reported volume. Rank only the returned sample. Scanner prices lack individual
+trade timestamps. Check quotations independently before making decisions.
+
+- Value uses P/E between 3 and 12, lowest first.
+- Oversold quality uses 14-day RSI below 35 and net margin above 10%.
+- Growth uses positive PEG from 0.1 to 1.5 with P/E from 5 to 30.
+- Unusual volume requires more than twice 10-day relative volume and at least
+  a 3% absolute move.
+- Earnings uses up to 15 recent EPS surprises of at least 10% over three calendar
+  days, a minimum absolute estimate of $0.10, and an absolute price move of 3%.
+- Cash merger leads reprice up to five prior SEC candidates from a screen at most
+  five days old. Only positive gross spreads through 30% qualify. Terms can change.
+
+The last two screens share a batch of active quotes at least $5 and no more than
+ten minutes old. Prices are research observations. They cannot authorize execution.
+Telegram shows up to three leads per group. After a confirmed morning send, the
+afternoon digest highlights new symbols, price changes of at least 1% and new
+coverage gaps. No empty digest is sent. Inspect the timer, service exit status,
+`intraday_screen` records, source operation IDs and Telegram delivery records.
+Disable the timer and setting to stop these checks without affecting evening scans.

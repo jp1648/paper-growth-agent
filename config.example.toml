@@ -64,6 +64,8 @@ output_cost_per_million = "5"
 
 # Optional Robinhood research MCP (OAuth setup: docs/robinhood-mcp-assessment.md).
 robinhood_enabled = false
+# Separate read-only scanner, shares the daily call limit. See docs/operations.md.
+robinhood_intraday = false
 robinhood_daily_calls = 12
 robinhood_cache_hours = 4
 

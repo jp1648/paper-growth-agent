@@ -161,3 +161,11 @@ Full original request/response bodies remain unchanged in the audit store and
 paged reader. Oversized Unicode and duplicate-response regressions verify bounded
 previews and exact original reconstruction. This avoids raising context ceilings
 to accommodate duplicated filing bodies; it does not make unread evidence verified.
+
+### Separate intraday scanner
+
+The later [intraday service](operations.md#intraday-robinhood-screens) uses a
+separate three-tool allowlist. Authenticated filter discovery supported the
+four stock previews. Scanner previews, calendar and quote data are vendor
+observations and never enter the broker execution path. The historical
+assessment above describes earlier model-facing research work.

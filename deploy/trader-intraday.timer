@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for new intraday opportunities
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 10:30:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 14:30:00 America/New_York
+Persistent=false
+Unit=trader-intraday.service
+
+[Install]
+WantedBy=timers.target

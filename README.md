@@ -186,3 +186,5 @@ The private [Trader observatory](dashboard/README.md) is a Vercel-deployable Nex
 UI for portfolio performance, research conclusions/evidence, and per-run traces.
 Run it locally at `http://127.0.0.1:3000`; hosted deployment needs a reachable
 Postgres database shared with the agent exporter.
+
+See [intraday Robinhood opportunity alerts](docs/operations.md#intraday-robinhood-screens) for the optional six-screen service and its shared request limit.

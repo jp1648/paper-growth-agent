@@ -1,0 +1,9 @@
+[Unit]
+Description=Screen Robinhood intraday opportunities
+After=always-on.service docker.service
+Requisite=always-on.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=12min
+ExecStart=/usr/bin/docker exec trader-executor uv run --no-project --env-file /run/secrets/trader_env /opt/venv/bin/python -m trader.intraday --config /run/config.toml
