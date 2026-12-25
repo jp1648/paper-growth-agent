@@ -5,6 +5,7 @@ description = "Broker-authoritative, cash-only active paper investing"
 requires-python = ">=3.12"
 dependencies = [
     "deepagents>=0.7.32,<0.8",
+    "holidays>=0.111,<1",
     "httpx>=0.28,<1",
     "jsonschema>=4.26,<5",
     "langchain-openai>=1.7.3,<2",

@@ -1,4 +1,4 @@
-"""Read-only Robinhood screens. No trading client methods beyond calendar and clock."""
+"""Research only. Uses the scheduled NYSE calendar, never the execution clock."""
 
 import argparse
 import fcntl
@@ -6,7 +6,8 @@ import re
 from datetime import date, time, timedelta
 from decimal import InvalidOperation
 
-from .alpaca import AlpacaBroker
+from holidays import financial_holidays
+
 from .config import Settings
 from .discovery import DEAL, NY
 from .lifecycle import execution_end
@@ -263,9 +264,17 @@ def notify_intraday(store):
             _deliver(store, *telegram, key, record["message"], previous)
 
 
-def session(clock, current):
+def trading_day(day):
+    return day.weekday() < 5 and day not in financial_holidays("XNYS", years=day.year)
+
+
+def session(current):
     local = current.astimezone(NY)
-    if clock["is_open"] is not True or abs((current - dt(clock["timestamp"])).total_seconds()) > 30:
+    if not trading_day(local.date()):
+        return None
+    if local.hour >= 13 and local.date() in financial_holidays(
+        "XNYS", years=local.year, categories="half_day"
+    ):
         return None
     for name, hour in (("am", 10), ("pm", 14)):
         if time(hour, 30) <= local.time() < time(hour, 45):
@@ -287,9 +296,8 @@ def run(service, adapter):
 
     if not enabled():
         return "disabled"
-    clock = service.broker.clock()
     current = now()
-    slot = session(clock, current)
+    slot = session(current)
     if not slot:
         return "outside regular scan window"
     if store.get(slot, "intraday_screen"):
@@ -301,7 +309,7 @@ def run(service, adapter):
         return adapter.market(slot, tool, args)
 
     report = collect(fetch, store.get("market_discovery"), current)
-    if not enabled() or session(service.broker.clock(), now()) != slot:
+    if not enabled() or session(now()) != slot:
         return "window ended"
     morning = slot[:-2] + "am"
     prior = None
@@ -326,13 +334,26 @@ def run(service, adapter):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
-    cfg = Settings.load(parser.parse_args().config)
+    parser.add_argument(
+        "--evening-brief", action="store_true", help="Enable the bounded daily research brief"
+    )
+    args = parser.parse_args()
+    cfg = Settings.load(args.config)
     if not cfg.robinhood_intraday:
         return
     store = Store(cfg.database)
     with store.path.with_suffix(".intraday.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(run(Service(cfg, store, AlpacaBroker(cfg), None), RobinhoodResearch(cfg, store, intraday=True)))
+        if not store.experiment:
+            raise RuntimeError("Initialized experiment required")
+        service = Service(cfg, store, None, None)
+        service.require_experiment()
+        if args.evening_brief and now().astimezone(NY).hour in (18, 19, 20):
+            from .briefing import evening
+
+            print(evening(service))
+        else:
+            print(run(service, RobinhoodResearch(cfg, store, intraday=True)))
 
 
 if __name__ == "__main__":

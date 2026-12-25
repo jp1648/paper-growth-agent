@@ -302,13 +302,32 @@ The intraday client admits only `preview_scan`, `get_earnings_calendar` and
 A rejected catalog initialization may refresh OAuth once under the token lock.
 A tool call with an uncertain result stays blocked until reconciled.
 
-Install the matching `deploy/trader-intraday.service` and `deploy/trader-intraday.timer`,
-reload systemd, then enable and start the timer on the executor host. It runs
-at 10:30 and 14:30 New York time on weekdays. A fresh Alpaca paper clock must
-confirm regular trading within 15 minutes of the scheduled time. Closures, pauses,
-controlled studies and ended experiments skip acquisition. Each window uses up to
-six requests against the shared daily ceiling of 12. Catalog lookups are separate.
-No paid language model runs are started by this service.
+Install the matching `deploy/trader-intraday.service` and `deploy/trader-intraday.timer`.
+Replace the root, home and control placeholders with the executor's absolute
+paths. Match its service UID and GID. Set `TRADER_INTRADAY_IMAGE` in a root-only
+`/etc/trader-intraday.env` to the pinned image digest. The root's .env must be
+systemd compatible. Only Telegram and OpenAI variables pass to the container.
+Reload systemd and enable the timer. This job needs Docker, the existing ledger,
+controls and Robinhood authorization. It runs independently of the broker process.
+
+At 10:30 and 14:30 New York time, allow 15 minutes to start on scheduled NYSE
+sessions. Skip the afternoon on early closes. The calendar cannot detect
+unscheduled halts. Pauses, controlled studies and ended experiments block
+acquisition. Each window uses up to six requests against the shared daily
+ceiling of 12. Catalog lookups are separate.
+
+With `--evening-brief`, 19:05 and 20:55 checks also drain pending research
+notifications and prepare at most one research-only note per session. Prefer
+same-day Robinhood results, then same-day evening discovery. Confirm issuer
+identity with SEC submissions. When authorized by the shared funding and
+spend gates, use one OpenAI Terra request with at most one hosted web search.
+Reserve the run allowance first. Estimate $0.01 per search plus token ceilings.
+Keep uncertain usage reserved and never retry a paid request for the same day.
+Without funding or cited analysis, label coverage gaps and provide available
+screen and filing evidence. Inspect `research_brief`, `brief_evidence` and
+`telegram_notification` in the private ledger. Removing the flag disables the
+evening brief. These notes never authorize trades. Portfolio reviews, historical
+market discovery and paper execution retain their existing broker checks.
 
 Robinhood returns at most 200 preview rows per screen. Screen leads require
 equities above $5 and $1B capitalization, with at least $1M in price times

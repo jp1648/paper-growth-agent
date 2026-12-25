@@ -127,13 +127,14 @@ def test_window_calendar_pause_and_duplicate_guard(env, monkeypatch):
     service, broker, _ = env
     service.cfg.robinhood_intraday = True
     monkeypatch.setattr(market, "now", lambda: AT)
-    clock = {"is_open": True, "timestamp": AT}
-    monkeypatch.setattr(broker, "clock", lambda: clock)
-    assert not market.session(clock | {"is_open": False}, AT)
-    assert not market.session(clock, AT + timedelta(minutes=1))
-    assert not market.session(
-        {"timestamp": AT + timedelta(hours=1), "is_open": True}, AT + timedelta(hours=1)
-    )
+    monkeypatch.setattr(broker, "clock", lambda: pytest.fail("must not call Alpaca"))
+    assert not market.session(AT + timedelta(hours=1))
+    assert not market.session(AT.replace(month=12, day=25))
+    assert market.session(AT.replace(month=12, day=24))
+    assert not market.session(AT.replace(month=12, day=24, hour=14))
+    assert market.session(AT.replace(hour=14)).endswith("-pm")
+    service.store.put("reconciliation", {"ok": False})
+    service.store.put("loss_limit", {"daily": {"valid": False}})
     calls = []
 
     def fetch(slot, tool, args):

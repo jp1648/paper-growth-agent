@@ -1,9 +1,21 @@
 [Unit]
-Description=Screen Robinhood intraday opportunities
-After=always-on.service docker.service
-Requisite=always-on.service
+Description=Screen Robinhood opportunities and prepare research notes
+After=docker.service network-online.target
+Requires=docker.service
+RequiresMountsFor=@TRADER_ROOT@ @TRADER_CONTROL@
 
 [Service]
 Type=oneshot
 TimeoutStartSec=12min
-ExecStart=/usr/bin/docker exec trader-executor uv run --no-project --env-file /run/secrets/trader_env /opt/venv/bin/python -m trader.intraday --config /run/config.toml
+EnvironmentFile=@TRADER_ROOT@/.env
+EnvironmentFile=/etc/trader-intraday.env
+ExecStart=/usr/bin/docker run --rm --name trader-intraday --read-only \
+    --cap-drop ALL --security-opt no-new-privileges --user 501:501 \
+    --pids-limit 128 --memory 768m --cpus 1 --tmpfs /tmp:mode=1777 \
+    --env HOME=@TRADER_HOME@ --workdir @TRADER_ROOT@ \
+    --env OPENAI_API_KEY --env TELEGRAM_BOT_TOKEN --env TELEGRAM_CHAT_ID \
+    --mount type=bind,src=@TRADER_ROOT@/state,dst=@TRADER_ROOT@/state \
+    --mount type=bind,src=@TRADER_CONTROL@,dst=@TRADER_CONTROL@ \
+    --mount type=bind,src=@TRADER_ROOT@/config.toml,dst=/run/config.toml,readonly \
+    --entrypoint /opt/venv/bin/python ${TRADER_INTRADAY_IMAGE} \
+    -m trader.intraday --config /run/config.toml --evening-brief
