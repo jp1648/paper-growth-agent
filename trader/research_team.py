@@ -3037,7 +3037,6 @@ class ResearchDesk:
                 result[k] != calculation[k] for k in ("bear_value", "base_value", "bull_value")
             ):
                 raise ValueError("Valuation must match a deterministic calculation")
-            check_normalization(self.starting_valuation, calculation["inputs"])
             if not (calculation.get("financial_provenance") or {}).get("source_id"):
                 raise ValueError("Valuation must cite its financial input provenance")
             missing = {
@@ -3047,6 +3046,9 @@ class ResearchDesk:
             }
             if missing:
                 raise MissingCalculationEvidence(result["calculation_id"], missing)
+            # Older citation-only records predate the starting valuation. New plans
+            # must still supply the exact shares and payments required by the plan.
+            check_normalization(self.starting_valuation, calculation.get("inputs", {}))
         return result
 
     def invoke_report(self, agent, schema, state, config):
